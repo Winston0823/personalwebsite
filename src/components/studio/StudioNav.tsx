@@ -1,25 +1,30 @@
 "use client";
 
-import { useEffect, useRef } from "react";
+import { useLayoutEffect, useRef } from "react";
 import Link from "next/link";
-import { personalInfo } from "@/lib/detail-content";
+import { rememberDoggoDeparture } from "./doggo-departure";
+import DoggoTransfer from "./DoggoTransfer";
 import SquiggleOutline from "./SquiggleOutline";
+
+type NavPage = "home" | "sandbox";
+let pendingNav: { destination: NavPage; progress: number } | null = null;
 
 export default function StudioNav({
   page = "home",
 }: {
-  page?: "home" | "sandbox" | "about";
+  page?: NavPage;
 }) {
   const shellRef = useRef<HTMLDivElement>(null);
-  useEffect(() => {
+  const renderedProgress = useRef(0);
+  const entryProgress = useRef<number | null>(null);
+  useLayoutEffect(() => {
     const shell = shellRef.current;
     const header = shell?.querySelector<HTMLElement>(".studio-header");
     const nav = header?.querySelector<HTMLElement>("nav");
     const logo = header?.querySelector<HTMLImageElement>(
       ".wordmark img:not(.doggo-ghost)",
     );
-    const contact = header?.querySelector<HTMLElement>(".header-contact");
-    if (!shell || !header || !nav || !logo || !contact) return;
+    if (!shell || !header || !nav || !logo) return;
     const reduced = matchMedia("(prefers-reduced-motion: reduce)");
     let frame = 0,
       previous = 0,
@@ -33,10 +38,12 @@ export default function StudioNav({
     let measuredWidth = -1;
     const mix = (start: number, end: number) => start + (end - start) * current;
     const scrollProgress = () => {
+      if (page === "sandbox") return 1;
       const progress = Math.max(0, Math.min(1, window.scrollY / 220));
       return progress * progress * (3 - 2 * progress);
     };
     const draw = () => {
+      renderedProgress.current = current;
       header.style.width = `${mix(expandedWidth, compactWidth)}px`;
       header.style.height = `${mix(mobile ? 86 : 106, mobile ? 56 : 64)}px`;
       header.style.paddingInline = `${mix(mobile ? 7 : 30, mobile ? 14 : 24)}px`;
@@ -83,13 +90,17 @@ export default function StudioNav({
         expandedWidth,
         (mobile ? 34 : 50) +
           labelWidth +
-          gap * 4 +
-          contact.getBoundingClientRect().width +
+          gap * nav.querySelectorAll("a").length +
           (mobile ? 28 : 48),
       );
       schedule();
     };
-    current = target = scrollProgress();
+    target = scrollProgress();
+    if (pendingNav?.destination === page) {
+      entryProgress.current = pendingNav.progress;
+      pendingNav = null;
+    }
+    current = reduced.matches ? target : (entryProgress.current ?? target);
     measure();
     draw();
     const observer = new ResizeObserver((entries) => {
@@ -114,18 +125,37 @@ export default function StudioNav({
       window.removeEventListener("resize", measure);
       reduced.removeEventListener("change", schedule);
     };
-  }, []);
+  }, [page]);
+  function rememberVisibleDoggo() {
+    pendingNav = {
+      destination: page === "home" ? "sandbox" : "home",
+      progress: renderedProgress.current,
+    };
+    const candidates = [
+      document.querySelector(".doggo-flight"),
+      document.querySelector("[data-hero-doggo]"),
+      shellRef.current?.querySelector("[data-nav-doggo]"),
+    ];
+    const source = candidates.find((element) => {
+      if (!element) return false;
+      const style = getComputedStyle(element);
+      return style.visibility === "visible" && style.display !== "none" && Number(style.opacity) > 0;
+    });
+    if (source) rememberDoggoDeparture(source.getBoundingClientRect());
+  }
+
   return (
-    <div className="nav-shell" ref={shellRef}>
+    <div className={page === "sandbox" ? "nav-shell is-compact" : "nav-shell"} ref={shellRef}>
       <header className="studio-header">
         <SquiggleOutline />
         <Link
           className="wordmark"
+          onNavigate={page === "sandbox" ? rememberVisibleDoggo : undefined}
           href="/"
           aria-label="Winston Gu home"
           data-doggo-home={page === "home" ? "true" : undefined}
         >
-          {(page === "home" || page === "about") && (
+          {page === "home" && (
             <img
               className="doggo-ghost"
               src="/images/cat-mark.png"
@@ -137,8 +167,7 @@ export default function StudioNav({
             />
           )}
           <img
-            data-about-nav-doggo={page === "about" ? "true" : undefined}
-            data-nav-doggo={page === "home" ? "true" : undefined}
+            data-nav-doggo="true"
             src="/images/cat-mark.png"
             alt="Winston’s doggo mark"
             width="72"
@@ -146,24 +175,17 @@ export default function StudioNav({
           />
         </Link>
         <nav aria-label="Main navigation">
-          <Link href={page === "home" ? "#work" : "/#work"}>Work</Link>
+          <Link onNavigate={page === "sandbox" ? rememberVisibleDoggo : undefined} href={page === "home" ? "#work" : "/#work"}>Work</Link>
           <Link
+            onNavigate={page === "home" ? rememberVisibleDoggo : undefined}
             href="/sandbox"
             aria-current={page === "sandbox" ? "page" : undefined}
           >
             Sandbox
           </Link>
-          <Link
-            href="/about"
-            aria-current={page === "about" ? "page" : undefined}
-          >
-            About
-          </Link>
         </nav>
-        <a className="header-contact" href={`mailto:${personalInfo.email}`}>
-          Reach Out
-        </a>
       </header>
+      {page === "sandbox" && <DoggoTransfer sandbox />}
     </div>
   );
 }

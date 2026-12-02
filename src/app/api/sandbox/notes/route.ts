@@ -1,5 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { randomBytes, randomUUID } from "node:crypto";
+import { isLabSettings } from "@/lib/sandbox-loadouts";
+import { isCommentAttachment } from "@/lib/sandbox-geometry";
 import {
   hashIdentity,
   isOwnerSession,
@@ -93,6 +95,14 @@ export async function POST(request: NextRequest) {
       { error: "Write a note of 1–1,000 characters." },
       { status: 400 },
     );
+  if (
+    data.context?.kind === "loadout-suggestion" &&
+    !isLabSettings(data.context.settings)
+  )
+    return NextResponse.json(
+      { error: "That suggested loadout is invalid." },
+      { status: 400 },
+    );
   try {
     const note = await noteStore((notes) => {
       if (
@@ -106,12 +116,18 @@ export async function POST(request: NextRequest) {
       const note = {
         id: randomUUID(),
         project: "ttoa",
+        version: data.version || "v1",
+        ...(data.anchor ? { anchor: data.anchor } : {}),
         author: person.author,
         text: data.text.trim(),
         x: data.x,
         y: data.y,
         createdAt: new Date().toISOString(),
         context: data.context ?? null,
+        visibility:
+          data.visibility === "public"
+            ? ("public" as const)
+            : ("private" as const),
       };
       notes.push(note);
       return {
@@ -157,23 +173,37 @@ export async function PATCH(request: NextRequest) {
   let data;
   try {
     const body = await request.text();
-    if (body.length > 1024) return new NextResponse(null, { status: 413 });
+    if (body.length > 16000) return new NextResponse(null, { status: 413 });
     data = JSON.parse(body);
   } catch {
     return new NextResponse(null, { status: 400 });
   }
+  const hasPosition = data?.x !== undefined || data?.y !== undefined;
+  const hasVisibility = data?.visibility !== undefined;
+  const hasText = data?.text !== undefined;
+  const hasAnchor = data?.anchor !== undefined;
   if (
     typeof data?.id !== "string" ||
-    ![data.x, data.y].every(
-      (value) =>
-        typeof value === "number" &&
-        Number.isFinite(value) &&
-        value >= 0 &&
-        value <= 1,
-    )
+    (!hasPosition && !hasVisibility && !hasText && !hasAnchor) ||
+    (hasAnchor && !isCommentAttachment(data.anchor)) ||
+    (hasText &&
+      (typeof data.text !== "string" ||
+        !data.text.trim() ||
+        data.text.trim().length > 1000)) ||
+    (hasVisibility &&
+      data.visibility !== "private" &&
+      data.visibility !== "public") ||
+    (hasPosition &&
+      ![data.x, data.y].every(
+        (value) =>
+          typeof value === "number" &&
+          Number.isFinite(value) &&
+          value >= 0 &&
+          value <= 1,
+      ))
   )
     return NextResponse.json(
-      { error: "That note position is invalid." },
+      { error: "That comment update is invalid." },
       { status: 400 },
     );
   try {
@@ -184,8 +214,13 @@ export async function PATCH(request: NextRequest) {
           (person.owner || note.author === person.author),
       );
       if (!note) throw new Error("NOT_FOUND");
-      note.x = data.x;
-      note.y = data.y;
+      if (hasPosition) {
+        note.x = data.x;
+        note.y = data.y;
+      }
+      if (hasVisibility) note.visibility = data.visibility;
+      if (hasText) note.text = data.text.trim();
+      if (hasAnchor) note.anchor = data.anchor;
       return {
         result: visibleNotes([note], person.author, person.owner)[0],
         write: true,

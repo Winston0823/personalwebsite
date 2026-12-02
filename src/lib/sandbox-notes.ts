@@ -6,6 +6,10 @@ import {
 } from "node:crypto";
 import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import path from "node:path";
+import {
+  isCommentAttachment,
+  type CommentAttachment,
+} from "./sandbox-geometry.ts";
 
 export type PrivateNote = {
   id: string;
@@ -16,8 +20,15 @@ export type PrivateNote = {
   y: number;
   createdAt: string;
   context: unknown;
+  // Missing on older notes; those remain private.
+  visibility?: "private" | "public";
+  version?: string;
+  anchor?: CommentAttachment;
 };
-export type PublicNote = Omit<PrivateNote, "author"> & { mine: boolean };
+export type PublicNote = Omit<PrivateNote, "author" | "context"> & {
+  mine: boolean;
+  context?: unknown;
+};
 export const hashIdentity = (value: string) =>
   createHash("sha256").update(value).digest("hex");
 export function safeEqual(a: string, b: string) {
@@ -31,9 +42,14 @@ export function visibleNotes(
   owner: boolean,
 ): PublicNote[] {
   return notes
-    .filter((note) => owner || note.author === author)
-    .map(({ author: noteAuthor, ...note }) => ({
+    .filter(
+      (note) => note.visibility === "public" || owner || note.author === author,
+    )
+    .map(({ author: noteAuthor, context, ...note }) => ({
       ...note,
+      ...(context !== undefined && (owner || noteAuthor === author)
+        ? { context }
+        : {}),
       mine: noteAuthor === author,
     }));
 }
@@ -55,6 +71,13 @@ export function isOwnerSession(
 }
 export function validateNote(value: Record<string, unknown>) {
   if (
+    (value.anchor !== undefined && !isCommentAttachment(value.anchor)) ||
+    (value.version !== undefined &&
+      (typeof value.version !== "string" ||
+        !/^v[1-9]\d{0,3}$/.test(value.version))) ||
+    (value.visibility !== undefined &&
+      value.visibility !== "private" &&
+      value.visibility !== "public") ||
     value.project !== "ttoa" ||
     typeof value.text !== "string" ||
     !value.text.trim() ||

@@ -30,6 +30,27 @@ test("owner sessions reject expiration, tampering, and a different key", () => {
   );
   assert.equal(isOwnerSession(token, undefined), false);
 });
+
+test("public comments are readable by other guests while legacy and private notes stay private", () => {
+  const notes = [
+    { id: "legacy", author: "a", text: "Old private note" },
+    { id: "private", author: "a", visibility: "private", text: "Private" },
+    {
+      id: "public",
+      author: "a",
+      visibility: "public",
+      text: "Public",
+      context: { draft: "author context" },
+    },
+  ];
+  assert.deepEqual(visibleNotes(notes, "b", false), [
+    { id: "public", visibility: "public", text: "Public", mine: false },
+  ]);
+  assert.equal(visibleNotes(notes, "a", false).length, 3);
+  assert.deepEqual(visibleNotes(notes, "a", false)[2].context, {
+    draft: "author context",
+  });
+});
 test("notes reject invalid positions, missing text, and unsupported prototypes", () => {
   const valid = {
     project: "ttoa",
@@ -38,6 +59,9 @@ test("notes reject invalid positions, missing text, and unsupported prototypes",
     y: 0.4,
   };
   assert.ok(validateNote(valid));
+  assert.ok(validateNote({ ...valid, version: "v1" }));
+  assert.ok(validateNote({ ...valid, visibility: "public" }));
+  assert.ok(validateNote({ ...valid, visibility: "private" }));
   for (const note of [
     { ...valid, text: "  " },
     { ...valid, text: "x".repeat(1001) },
@@ -45,6 +69,10 @@ test("notes reject invalid positions, missing text, and unsupported prototypes",
     { ...valid, y: 1.1 },
     { ...valid, x: -1 },
     { ...valid, project: "unknown" },
+    { ...valid, visibility: "friends" },
+    { ...valid, visibility: false },
+    { ...valid, version: "next" },
+    { ...valid, version: 1 },
   ])
     assert.equal(validateNote(note), false);
 });

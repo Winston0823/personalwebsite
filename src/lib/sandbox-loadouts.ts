@@ -127,7 +127,7 @@ export const ttoaPrototype = {
   id: "ttoa",
   name: "Fisherman’s Nose",
   repo: "https://github.com/Winston0823/TTOA",
-  liveUrl: "https://ttoa-vert.vercel.app",
+  liveUrl: "https://fishermannose.vercel.app/",
   description: "Steer with your nose. Open your mouth. Catch something good.",
   sourceCommit: "98018fc948434b327095edce92b933653abe1f16",
 };

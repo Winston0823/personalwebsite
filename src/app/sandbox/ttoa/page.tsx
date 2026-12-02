@@ -11,7 +11,7 @@ export default function TtoaPlayground() {
     <PrototypeWorkbench
       previewUrl={
         process.env.NEXT_PUBLIC_TTOA_PREVIEW_URL ||
-        "https://ttoa-vert.vercel.app"
+        "https://fishermannose.vercel.app/"
       }
     />
   );
