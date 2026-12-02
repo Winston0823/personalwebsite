@@ -1,0 +1,79 @@
+body:has(.gallery-main) { overflow: visible; }
+.studio main.gallery-main { max-width: none; margin: 0; padding: 0; }
+.gallery-track { height: calc(100svh + (var(--count) - 1) * 73svh); position: relative; }
+.gallery-stage {
+  --position: 0;
+  --panel-width: min(62vw, 1080px);
+  --panel-height: min(39vw, 65svh);
+  --panel-left: 66%;
+  --panel-top: 50%;
+  position: sticky; top: 0; height: 100svh; overflow: hidden; isolation: isolate;
+  background: white;
+}
+.gallery-art { position: absolute; inset: 0; pointer-events: none; perspective: 1900px; }
+.gallery-panel {
+  pointer-events: auto;
+  position: absolute; width: var(--panel-width); height: var(--panel-height);
+  top: var(--panel-top); left: var(--panel-left);
+}
+.gallery-panel {
+  --offset: calc(var(--slot) - var(--position));
+  transform: translate(-50%, -50%) translate(calc(var(--offset) * 18vw), calc(var(--offset) * (var(--panel-height) + 6svh))) rotateY(-9deg) rotateZ(-4deg);
+  overflow: hidden; backface-visibility: hidden;
+}
+.gallery-panel img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.gallery-copy { position: absolute; left: 3.7vw; top: 49%; transform: translateY(-18%); width: 28vw; }
+.studio .gallery-copy h1, .studio .gallery-copy h2 { margin: 0; font-family: var(--font-jakarta), Arial, sans-serif; }
+.studio .gallery-copy h1, .gallery-controls { font: 11px/1.5 ui-monospace, Consolas, monospace; letter-spacing: .055em; }
+.gallery-copy h1 span { color: #676771; }
+.studio .gallery-copy h2 { font-size: clamp(32px, 3.9vw, 78px); font-weight: 600; line-height: 1.02; letter-spacing: -.065em; margin: 18px 0 24px; }
+.gallery-caret { color: var(--studio-accent-bright); font-weight: 400; font-style: normal; animation: gallery-blink 1s steps(1,end) infinite; }
+@keyframes gallery-blink { 55% { opacity: 0; } }
+.gallery-controls { position: absolute; bottom: 30px; left: 3.7vw; display: flex; gap: 10px; align-items: center; }
+.gallery-controls button { padding: 8px 4px; }
+.gallery-controls button:disabled { opacity: .23; }
+.gallery-controls select { background: transparent; color: #42464b; margin-left: 10px; max-width: 128px; cursor: pointer; }
+@media (max-width: 700px) {
+  .gallery-stage { --panel-width: 86vw; --panel-height: min(59vw, 43svh); --panel-left: 53%; --panel-top: 39%; }
+  .gallery-art { --clip-top: 68px; --clip-bottom: 36%; clip-path: inset(var(--clip-top) 0 var(--clip-bottom)); }
+  .gallery-copy { left: 6vw; top: 65%; transform: none; width: 88vw; }
+  .studio .gallery-copy h2 { font-size: clamp(30px, 8vw, 48px); margin: 10px 0 13px; }
+  .gallery-controls { bottom: 16px; left: 6vw; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .gallery-caret { animation: none; }
+  .gallery-panel { display: none; transform: translate(-50%, -50%); }
+  .gallery-panel[data-active="true"] { display: block; }
+}
+
+html:has(.gallery-main) { scroll-snap-type: y proximity; scroll-padding-top: 0; }
+.gallery-track { --stride: 55svh; height: calc(100svh + (var(--count) - 1) * var(--stride)); }
+.gallery-stops { position: absolute; inset: 0; pointer-events: none; }
+.gallery-stops i { display: block; height: var(--stride); scroll-snap-align: start; }
+.gallery-surface { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+.gallery-panel[data-surface="ready"] img { opacity: 0; }
+.gallery-copy { transform: none; top: 43%; }
+.gallery-controls button { min-height: 40px; min-width: 32px; display: grid; place-items: center; }
+.gallery-controls select { border-bottom: 1px solid #bbbcc2; padding-block: 5px; }
+.gallery-controls button:enabled:is(:hover, :focus-visible) { color: var(--studio-accent); }
+.gallery-controls select:is(:hover, :focus-visible),
+.gallery-controls select:has(option:checked:not([value="all"])) {
+  color: var(--studio-accent);
+  border-bottom-color: var(--studio-accent-bright);
+}
+@media (max-width: 700px) { .gallery-copy { top: 65%; } }
+@media (prefers-reduced-motion: reduce) { .gallery-surface { display: none; } }
+
+.gallery-stage:not([data-sand="ready"])::before {
+  content: ""; position: absolute; inset: 0; pointer-events: none;
+  background: white url("/images/gallery-sand.webp") center / 100% 100% no-repeat;
+}
+@media (max-width: 700px) and (orientation: portrait) {
+  .gallery-stage:not([data-sand="ready"])::before { background-image: url("/images/gallery-sand-mobile.webp"); }
+}
+.gallery-stops i { scroll-snap-stop: always; }
+.gallery-panel { border-radius: 3% / 5%; }
+.gallery-panel[data-active="true"] { rotate: none; }
+@media (prefers-reduced-motion: reduce) {
+  .gallery-panel[data-active="true"] { border-radius: 5% / 6%; }
+}

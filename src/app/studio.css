@@ -5,7 +5,8 @@
   --studio-line: #e5e5e1;
   --studio-ink: #252525;
   --studio-muted: #686865;
-  --studio-accent: #18345b;
+  --studio-accent-bright: #00bfc3;
+  --studio-accent: color-mix(in srgb, var(--studio-accent-bright) 50%, var(--studio-ink));
   --lime: #d4ff5a;
   --violet: #b9a1ff;
   background: var(--studio-bg);
@@ -55,8 +56,8 @@ body:has(.studio) {
   cursor: default;
 }
 .studio ::selection {
-  background: var(--studio-accent);
-  color: #ffffff;
+  background: var(--studio-accent-bright);
+  color: var(--studio-ink);
 }
 .studio p {
   margin: 0;
@@ -2523,3 +2524,24 @@ body:has(.studio) {
     right: 22px;
   }
 }
+
+.portfolio-nav {
+  position: fixed;
+  inset: 0 0 auto;
+  z-index: 35;
+  height: 76px;
+  padding-inline: clamp(22px, 3.7vw, 70px);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  background: linear-gradient(white 45%, rgb(255 255 255 / 0));
+  pointer-events: none;
+}
+.portfolio-nav a { pointer-events: auto; }
+.portfolio-nav img { display: block; width: 50px; height: auto; filter: brightness(.18); }
+.portfolio-nav nav { display: flex; gap: clamp(21px, 3vw, 50px); }
+.portfolio-nav nav a { position: relative; font-size: 15px; font-weight: 600; }
+.portfolio-nav svg { position: absolute; left: 0; bottom: -7px; width: 100%; height: 7px; overflow: hidden; }
+.portfolio-nav path { fill: none; stroke: var(--studio-accent-bright); stroke-width: 1.8px; stroke-linecap: round; animation: nav-wave 5.6s linear infinite; }
+@keyframes nav-wave { to { transform: translateX(60px); } }
+@media (prefers-reduced-motion: reduce) { .portfolio-nav path { animation: none; } }
