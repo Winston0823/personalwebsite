@@ -1,7 +1,8 @@
 import {
-  BufferAttribute, DataTexture, DataUtils, DynamicDrawUsage, HalfFloatType, LinearFilter, Mesh,
-  OrthographicCamera, PlaneGeometry, RGBAFormat, Scene, SRGBColorSpace, Texture, WebGLRenderer,
+  BufferAttribute, DataTexture, DataUtils, DynamicDrawUsage, FloatType, HalfFloatType, LinearFilter, Mesh,
+  OrthographicCamera, PlaneGeometry, RedFormat, RGBAFormat, Scene, SRGBColorSpace, Texture, WebGLRenderer,
 } from "three";
+import { makeCapillarySurface } from "./gallery-capillary";
 import { makeLiquidMaterial } from "./gallery-liquid-material";
 import { makeWater } from "./gallery-water";
 import { GalleryDroplets } from "./gallery-droplets";
@@ -16,12 +17,30 @@ function projectSeed(key: string) {
   return hash >>> 0;
 }
 
+function makeRippleMap(aspect: number, floatLinear: boolean) {
+  const waves = makeCapillarySurface(aspect);
+  const halfPixels = floatLinear ? null : new Uint16Array(waves.field.length);
+  const texture = new DataTexture(halfPixels ?? waves.field, waves.width, waves.height,
+    RedFormat, halfPixels ? HalfFloatType : FloatType);
+  texture.minFilter = texture.magFilter = LinearFilter;
+  function advance(dt: number) {
+    if (!waves.advance(dt)) return false;
+    if (halfPixels) {
+      for (let i = 0; i < halfPixels.length; i++) halfPixels[i] = DataUtils.toHalfFloat(waves.field[i]);
+    }
+    texture.needsUpdate = true;
+    return true;
+  }
+  return { aspect, waves, texture, advance };
+}
+
 // The canvas extends beyond each link so a detached bead can remain visible.
 export function mountGallerySurface(art: HTMLElement, canvas: HTMLCanvasElement) {
   const renderer = new WebGLRenderer({ canvas, alpha: true, antialias: true });
   renderer.setPixelRatio(Math.min(window.devicePixelRatio, 1.5));
   renderer.setClearColor(0, 0);
   renderer.autoClear = false;
+  const floatLinear = renderer.extensions.has("OES_texture_float_linear");
   const scene = new Scene();
   const sand = makeGallerySand(getComputedStyle(art).getPropertyValue("--studio-accent-bright").trim());
   const stage = canvas.parentElement!;
@@ -60,7 +79,8 @@ export function mountGallerySurface(art: HTMLElement, canvas: HTMLCanvasElement)
     const mesh = new Mesh(geometry, material);
     scene.add(mesh);
     return { panel, image: panel.querySelector("img")!, water, beads, ligaments, absorb, rim, field, pixels, currentMap, material,
-      mesh, geometry, seed, flow: 0, waterActive: false, texture: null as Texture | null };
+      mesh, geometry, seed, flow: 0, waterActive: false, ripples: null as ReturnType<typeof makeRippleMap> | null,
+      texture: null as Texture | null };
   });
 
   function renderIdle(dt: number) {
@@ -111,7 +131,9 @@ export function mountGallerySurface(art: HTMLElement, canvas: HTMLCanvasElement)
       mesh.visible = !!surface.texture && Math.abs(offset) < 2;
       const aspect = panelWidth / panelHeight;
       const proximity = Math.max(.1, 1 - Math.abs(offset) * .48);
-      if (!mesh.visible && !surface.waterActive && !surface.ligaments.active) continue;
+      if (!mesh.visible && !surface.waterActive && !surface.ligaments.active && !surface.ripples?.waves.active) continue;
+      const hasRipples = surface.ripples?.waves.active && surface.ripples.advance(dt);
+      material.uniforms.hasRipples.value = !!hasRipples;
       water.advance(mesh.visible ? bend * proximity : 0, dt);
       if (surface.ligaments.active) {
         surface.rim.setFrame(aspect, idleTime + dt);
@@ -138,7 +160,7 @@ export function mountGallerySurface(art: HTMLElement, canvas: HTMLCanvasElement)
         if (hasCurrent) surface.currentMap.needsUpdate = true;
       }
       surface.waterActive = water.active;
-      moving ||= water.active || surface.ligaments.active;
+      moving ||= water.active || surface.ligaments.active || !!hasRipples;
       if (!mesh.visible) continue;
       const droplets = beads.update(dt, speed * proximity, aspect);
       const target = Math.min(1, Math.abs(bend) * 2.25 * proximity);
@@ -181,8 +203,15 @@ export function mountGallerySurface(art: HTMLElement, canvas: HTMLCanvasElement)
     camera.right = art.clientWidth;
     camera.top = height;
     camera.updateProjectionMatrix();
-    for (const { material, image } of surfaces) {
-      const aspect = panelWidth / panelHeight;
+    const aspect = panelWidth / panelHeight;
+    for (const surface of surfaces) {
+      const { material, image } = surface;
+      if (surface.ripples && Math.abs(surface.ripples.aspect - aspect) > .001) {
+        surface.ripples.texture.dispose();
+        surface.ripples = null;
+        material.uniforms.rippleMap.value = null;
+        material.uniforms.hasRipples.value = false;
+      }
       material.uniforms.aspect.value = aspect;
       if (!image.naturalWidth) continue;
       const ratio = aspect / (image.naturalWidth / image.naturalHeight);
@@ -233,7 +262,13 @@ export function mountGallerySurface(art: HTMLElement, canvas: HTMLCanvasElement)
     const now = performance.now();
     function stir(to: number) {
       if (inside && to > from) {
-        surface.water.stroke(x + dx * from, y + dy * from, x + dx * to, y + dy * to, speed, aspect);
+        const x0 = x + dx * from, y0 = y + dy * from, x1 = x + dx * to, y1 = y + dy * to;
+        surface.water.stroke(x0, y0, x1, y1, speed, aspect);
+        if (!surface.ripples) {
+          surface.ripples = makeRippleMap(aspect, floatLinear);
+          surface.material.uniforms.rippleMap.value = surface.ripples.texture;
+        }
+        surface.ripples.waves.stroke(x0, y0, x1, y1, speed);
       }
       from = to;
     }
@@ -268,6 +303,7 @@ export function mountGallerySurface(art: HTMLElement, canvas: HTMLCanvasElement)
       surface.geometry.dispose();
       surface.texture?.dispose();
       surface.currentMap.dispose();
+      surface.ripples?.texture.dispose();
       surface.material.dispose();
     }
     renderer.dispose();

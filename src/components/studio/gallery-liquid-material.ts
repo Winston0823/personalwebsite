@@ -16,6 +16,8 @@ export function makeLiquidMaterial(seed: number, balls: Float32Array) {
       art: { value: null },
       currentMap: { value: null },
       hasCurrent: { value: false },
+      rippleMap: { value: null },
+      hasRipples: { value: false },
       crop: { value: new Vector2(1, 1) },
       aspect: { value: 1 },
       phase: { value: (seed % 1009) * .017 },
@@ -75,8 +77,8 @@ export function makeLiquidMaterial(seed: number, balls: Float32Array) {
       }
     `,
     fragmentShader: `
-      uniform sampler2D art, currentMap;
-      uniform bool hasCurrent, hasLigament;
+      uniform sampler2D art, currentMap, rippleMap;
+      uniform bool hasCurrent, hasRipples, hasLigament;
       uniform vec2 crop;
       uniform float aspect, phase, flow, travel, idleTime;
       uniform vec3 patternPhase, motionMix;
@@ -109,11 +111,41 @@ export function makeLiquidMaterial(seed: number, balls: Float32Array) {
         return min(a, b) - .25 * overlap * overlap * width;
       }
 
-      // A family of tilted normals reflects a long strip light. Its narrow
-      // axis picks out a crest; its long axis lets the reflection follow it.
-      float stripReflection(vec2 tilt, vec2 axis, float center, vec2 spread) {
-        vec2 face = vec2(dot(tilt,axis)-center,dot(tilt,vec2(-axis.y,axis.x))) / spread;
-        return exp(-dot(face,face));
+      float heightPair(vec2 a, vec2 b, float blend) {
+        return mix(texture2D(rippleMap,a).r,texture2D(rippleMap,b).r,blend);
+      }
+
+      // Differentiate a cubic B-spline in grid space. Along each derivative
+      // the two negative weights and two positive weights form bilinear pairs.
+      vec3 rippleSurface(vec2 point) {
+        vec2 size = vec2(textureSize(rippleMap,0));
+        vec2 chart = vec2(1.30,-1.44);
+        vec2 grid = clamp(.5 + point/chart,0.,1.) * (size-1.);
+        vec2 cell = floor(grid), f = grid-cell, back = 1.-f;
+        vec2 w0 = back*back*back/6., w3 = f*f*f/6.;
+        vec2 w1 = (4.+f*f*(3.*f-6.))/6.;
+        vec2 w2 = (4.+back*back*(3.*back-6.))/6.;
+        vec2 high = w2+w3;
+        vec2 a = (cell-.5+w1/(w0+w1))/size, b = (cell+1.5+w3/high)/size;
+
+        vec2 derivativeWeight = .5+f*back;
+        vec2 da = (cell-.5+f*(2.-1.5*f)/derivativeWeight)/size;
+        vec2 db = (cell+1.5+.5*f*f/derivativeWeight)/size;
+        float dx = heightPair(vec2(db.x,a.y),vec2(db.x,b.y),high.y)
+                 - heightPair(vec2(da.x,a.y),vec2(da.x,b.y),high.y);
+        float dy = heightPair(vec2(a.x,db.y),vec2(b.x,db.y),high.x)
+                 - heightPair(vec2(a.x,da.y),vec2(b.x,da.y),high.x);
+        vec2 slope = vec2(dx,dy)*derivativeWeight*(size-1.)/(chart*vec2(aspect,1.));
+        return vec3(slope,texture2D(rippleMap,(grid+.5)/size).r);
+      }
+
+      vec3 skyRadiance(vec3 direction) {
+        return mix(vec3(.20,.25,.26),vec3(.70,.75,.76),smoothstep(-.70,.70,direction.y));
+      }
+
+      float waterFresnel(float cosine) {
+        const float flatReflectance = .02037; // ((1.333 - 1) / (1.333 + 1))²
+        return flatReflectance + (1.-flatReflectance)*pow(1.-clamp(cosine,0.,1.),5.);
       }
 
       void main() {
@@ -124,18 +156,32 @@ export function makeLiquidMaterial(seed: number, balls: Float32Array) {
           vec3 current = sampleCurrent(panel);
           dragOffset = current.xy;
           ripple.x = current.z;
-          // The shallow fold around an entrained parcel can catch light even
-          // during a gentle pass. Its slope steers refraction and reflection
-          // together while the underlying height still defines the silhouette.
-          float excursion = length(dragOffset*metric);
-          float opticalHeight = current.z + .145*excursion/(1.+excursion/.060);
-          vec2 dx = dFdx(panel), dy = dFdy(panel);
-          vec2 dh = vec2(dFdx(opticalHeight),dFdy(opticalHeight));
-          float det = dx.x*dy.y - dx.y*dy.x;
-          if (abs(det) > .000000000001) {
-            vec2 gradient = (dh.x*vec2(dy.y,-dy.x) + dh.y*vec2(-dx.y,dx.x)) / det;
-            ripple.yz = gradient * vec2(3.8/48.,-4.4/28.);
-          }
+        }
+        vec2 rayShift = vec2(0.);
+        vec3 skyChange = vec3(0.);
+        float transmission = 1., concentration = 0.;
+        if (hasRipples) {
+          vec3 wave = rippleSurface(panel);
+          vec3 wetNormal = normalize(vec3(-wave.xy,1.));
+          vec3 up = vec3(0.,0.,1.);
+          vec3 incident = normalize(vec3(.12,-.16,-1.));
+          const float eta = 1./1.333;
+          const float depth = .76;
+          vec3 flatRay = refract(incident,up,eta), waterRay = refract(incident,wetNormal,eta);
+          // The cover is aligned with the ray through still water. A change
+          // in the surface normal changes where that ray meets the cover.
+          rayShift = (depth+wave.z)*waterRay.xy/(-waterRay.z) - depth*flatRay.xy/(-flatRay.z);
+          vec2 surfacePoint = panel*metric, imagePoint = surfacePoint+rayShift;
+          // For near-coaxial illumination the viewed patch also receives
+          // this light bundle. Concentration is bounded at sharp focal lines.
+          float surfaceArea = abs(determinant(mat2(dFdx(surfacePoint),dFdy(surfacePoint))));
+          float imageArea = abs(determinant(mat2(dFdx(imagePoint),dFdy(imagePoint))));
+          concentration = .24*(surfaceArea-imageArea)/max(surfaceArea+imageArea,.000000000001);
+          float f = waterFresnel(dot(-incident,wetNormal)), flatF = waterFresnel(-incident.z);
+          transmission = (1.-f)/(1.-flatF);
+          // Account for the fixed sky already reflected by perfectly flat water.
+          skyChange = f*skyRadiance(reflect(incident,wetNormal))
+                    - transmission*flatF*skyRadiance(reflect(incident,up));
         }
         // Sample the moving liquid at fixed locations. Cursor flow transports
         // material coordinates without pulling the vertices of the mesh.
@@ -213,17 +259,14 @@ export function makeLiquidMaterial(seed: number, balls: Float32Array) {
         vec2 slope = vec2(ripple.y/aspect,-.53*ripple.z);
         vec2 waveLens = 2.6 * slope;
         waveLens /= 1. + length(waveLens)/.024;
-        vec2 tilt = vec2(ripple.y*48./(3.8*aspect),-ripple.z*28./4.4);
-        if (hasCurrent) {
-          // The optical shift bends image detail through each passing crest.
-          // Limit the angle at steep faces to keep the artwork recognizable.
-          waveLens = .25*tilt / (1.+length(tilt)/.17);
-        }
+        float pointerPass = (hasCurrent || hasRipples) ? 1.-scrollBlend : 0.;
         vec2 waveUv = mix(waveLens/metric,2.*ripple.yz,scrollBlend);
+        waveUv = mix(waveUv,rayShift/metric,pointerPass);
         vec2 lens = q-sheet - (1.-scrollBlend)*(1.-perimeter)*ripple.x*vec2(.4,.64);
         vec2 drag = dragOffset * metric;
-        vec2 interior = .44*drag / (1.+length(drag)/.105);
-        vec2 flowUv = .5 + panel + (.65*lens - mix(interior,drag,perimeter))/metric + waveUv;
+        // The current carries the perimeter. Graphics below the central
+        // surface stay on the image plane and move optically through refraction.
+        vec2 flowUv = .5 + panel + (.65*lens - drag*perimeter)/metric + waveUv;
         flowUv = (1.-parcelShare)*flowUv + parcelUv;
         flowUv -= normal * rim * rimLens / metric;
         vec2 reflected = 1. - abs(mod(flowUv, 2.) - 1.);
@@ -236,35 +279,11 @@ export function makeLiquidMaterial(seed: number, balls: Float32Array) {
         // Grazing light turns toward the crest and away on the trailing face.
         float crest = clamp(2.1*dot(slope,vec2(-.65,.76)),-.025,.045);
         float scrollLight = clamp(dot(3.8*ripple.yz,vec2(-.65,.76)),-.14,.14);
-        float rippleLight = mix(crest,scrollLight,scrollBlend);
+        float rippleLight = (1.-pointerPass)*mix(crest,scrollLight,scrollBlend);
         vec3 reflection = mix(vec3(.16,.20,.21)+.20*color,vec3(.80,.92,1.),scrollBlend);
         color = color*(1. + min(0.,rippleLight)) + max(0.,rippleLight)*reflection;
-        if (hasCurrent) {
-          // A reflection sweeps across the sheet even while the actual
-          // change in height is small. Strong impacts compress the response.
-          vec2 facing = 3.8*tilt/(1.+3.6*length(tilt));
-          vec2 key = vec2(-.60,.80);
-          float exposure = (1.-scrollBlend)*(1.-parcelShare);
-          float lift = smoothstep(.008,.095,length(facing))*exposure;
-          float feather = stripReflection(facing,key,.094,vec2(.099,.45));
-          float crestGlint = stripReflection(facing,key,.104,vec2(.028,.29));
-          float returnGlint = stripReflection(facing,vec2(.84,.54),.15,vec2(.043,.27));
-          float shoulder = stripReflection(facing,key,.175,vec2(.048,.36));
-          float angleToKey = dot(facing,key);
-          float backFace = smoothstep(.012,.18,-angleToKey);
-          // Very shallow swells catch the broad edge of the light before
-          // their normals turn far enough to reflect its bright center.
-          float grazing = exposure * angleToKey / (.036+abs(angleToKey))
-                        * (1.-smoothstep(.03,.13,length(facing)));
-          float luminance = clamp(dot(color,vec3(.2126,.7152,.0722)),0.,1.);
-          float shade = lift * (backFace + .65*shoulder) * mix(.075,.23,sqrt(luminance))
-                      + .09*max(0.,-grazing)*(.55+.45*luminance);
-          float core = crestGlint*crestGlint*crestGlint;
-          float shine = lift * (.022*feather + .075*crestGlint + .135*core + .040*returnGlint)
-                      + .036*max(0.,grazing);
-          vec3 reflectedLight = mix(vec3(.92,.965,.956),vec3(1.),luminance);
-          color = mix(color*(1.-shade),reflectedLight,shine*mix(.78,1.,luminance));
-        }
+        float wet = pointerPass*(1.-parcelShare);
+        color = mix(color,color*(1.+concentration)*transmission + skyChange,wet);
         gl_FragColor = vec4(color,coverage);
         #include <colorspace_fragment>
       }
