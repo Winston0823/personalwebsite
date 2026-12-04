@@ -13,7 +13,7 @@ type Strand = {
   x: number; y: number; nx: number; ny: number;
   tipX: number; tipY: number; vx: number; vy: number;
   rootX: number; rootY: number; rootDepth: number;
-  radius: number; neckLoss: number; proximal: number; distal: number;
+  radius: number; throatRadius: number; neckLoss: number; proximal: number; distal: number;
   budget: number; pinched: boolean; touched: boolean; exposed: boolean;
 };
 
@@ -44,7 +44,7 @@ export function makeGalleryLigaments() {
       nodes[j + 1] = s.rootY + u * dy + s.nx * curve;
       let radius = s.radius * sectionRadii[i] * stretch;
       if (i === 0) radius = s.radius * .76;
-      if (i === 3) radius *= neck;
+      if (i === 3) radius = s.throatRadius * stretch * neck;
       if (i === 2 || i === 4) radius *= .65 + .35 * neck;
       if (s.pinched && i === 4) radius *= s.distal;
       if (i === 5) radius = tipRadius;
@@ -55,26 +55,30 @@ export function makeGalleryLigaments() {
   function release(x: number, y: number, dirX: number, dirY: number, nx: number, ny: number,
     outwardSpeed: number, aspect: number, materialAt?: MaterialAt) {
     if (![x, y, dirX, dirY, nx, ny, outwardSpeed, aspect].every(Number.isFinite)
-      || aspect <= 0 || outwardSpeed < 1.50) return;
+      || aspect <= 0) return;
     const normal = Math.hypot(nx, ny), direction = Math.hypot(dirX, dirY);
     if (normal < .001 || direction < .001) return;
     nx /= normal; ny /= normal; dirX /= direction; dirY /= direction;
     const incidence = nx * dirX + ny * dirY;
-    if (incidence < .43) return;
+    const normalPull = outwardSpeed * Math.min(1, Math.max(0, incidence) / .72) ** 2;
+    if (incidence < .43 || normalPull <= .34) return;
     const slot = strands.findIndex(s => !s);
     if (slot < 0 || strands.some(s => s && Math.hypot((s.x - x) * aspect, s.y - y) < .12)) return;
-    const power = clamp((outwardSpeed - 1.5) / 3.3, 0, 1);
-    const radius = .020 + .016 * Math.sqrt(power);
+    // A gentle exit draws a narrow thread. The available cross-section grows
+    // with normal momentum, so a deliberate pull can release a smaller bead.
+    const pickup = clamp((normalPull - .34) / .58, 0, 1);
+    const drive = Math.sqrt(clamp((normalPull - .34) / 4.46, 0, 1));
+    const radius = .010 + .012 * pickup + .014 * drive;
     const tangent = clamp((nx * dirY - ny * dirX) / incidence, -.88, .88);
-    const launch = 2.12 + 1.63 * Math.sqrt(power);
+    const launch = 1.25 + pickup * (1.12 + .92 * drive * (1 - drive)) + 1.38 * drive;
     const tipDepth = -.044 - 1.5 * radius;
     const rootDepth = tipDepth - .045;
     const s: Strand = {
-      x, y, nx, ny, radius,
+      x, y, nx, ny, radius, throatRadius: radius * (.34 + .13 * drive),
       tipX: x + nx * tipDepth / aspect, tipY: y + ny * tipDepth,
       rootX: x + nx * rootDepth / aspect, rootY: y + ny * rootDepth, rootDepth: -1.05 * radius,
       vx: launch * (nx - .73 * ny * tangent), vy: launch * (ny + .73 * nx * tangent),
-      neckLoss: 0, proximal: 1, distal: 1, budget: 1.2 + .7 * power,
+      neckLoss: 0, proximal: 1, distal: 1, budget: 1.2 + .7 * drive * drive,
       pinched: false, touched: false, exposed: false,
     };
     strands[slot] = s;
@@ -106,7 +110,14 @@ export function makeGalleryLigaments() {
       if (weight === 0) continue;
       const mix = (1 - Math.exp(-length / .084)) * weight;
       const transfer = 2.8 * speed / (1.6 + speed);
-      const dvx = mix * (transfer * dx / length - s.vx), dvy = mix * (transfer * dy / length - s.vy);
+      let dvx = mix * (transfer * dx / length - s.vx), dvy = mix * (transfer * dy / length - s.vy);
+      if (!s.pinched) {
+        // A slower pointer following the jet can still shear it sideways.
+        // Let its leading tip coast while the pointer continues outward.
+        const following = Math.max(0, (dx * s.nx + dy * s.ny) / length) * clamp((4.2 - speed) / 1.8, 0, .82);
+        const braking = Math.min(0, dvx * s.nx + dvy * s.ny) * following;
+        dvx -= braking * s.nx; dvy -= braking * s.ny;
+      }
       const cost = Math.hypot(dvx, dvy), gain = cost > 0 ? Math.min(1, s.budget / cost) : 0;
       s.vx += gain * dvx; s.vy += gain * dvy;
       s.budget -= gain * cost;
@@ -184,7 +195,7 @@ export function makeGalleryLigaments() {
           break;
         }
 
-        const localRadius = .47 * s.radius * Math.sqrt(.047 / Math.max(.047, length));
+        const localRadius = s.throatRadius * Math.sqrt(.047 / Math.max(.047, length));
         if (!s.pinched) {
           const slenderness = length / (2 * Math.PI * Math.max(.002, localRadius - s.neckLoss));
           // Rayleigh–Plateau drainage accelerates as the neck gets thinner.

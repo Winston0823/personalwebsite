@@ -18,7 +18,9 @@ export function makeLiquidMaterial(seed: number, balls: Float32Array) {
       hasCurrent: { value: false },
       rippleMap: { value: null },
       hasRipples: { value: false },
+      viewportSize: { value: new Vector2(1, 1) },
       crop: { value: new Vector2(1, 1) },
+      cropAnchor: { value: new Vector2(.5, .5) },
       aspect: { value: 1 },
       phase: { value: (seed % 1009) * .017 },
       patternPhase: { value: new Vector3(patternPhase(0), patternPhase(1), patternPhase(2)) },
@@ -79,7 +81,7 @@ export function makeLiquidMaterial(seed: number, balls: Float32Array) {
     fragmentShader: `
       uniform sampler2D art, currentMap, rippleMap;
       uniform bool hasCurrent, hasRipples, hasLigament;
-      uniform vec2 crop;
+      uniform vec2 crop, cropAnchor, viewportSize;
       uniform float aspect, phase, flow, travel, idleTime;
       uniform vec3 patternPhase, motionMix;
       uniform vec3 balls[${DROPLET_COUNT}];
@@ -103,6 +105,32 @@ export function makeLiquidMaterial(seed: number, balls: Float32Array) {
         vec3 rowA = mix(texture2D(currentMap,a).rgb,texture2D(currentMap,vec2(b.x,a.y)).rgb,high.x);
         vec3 rowB = mix(texture2D(currentMap,vec2(a.x,b.y)).rgb,texture2D(currentMap,b).rgb,high.x);
         return mix(rowA,rowB,high.y);
+      }
+
+      // Successive departure points follow the bend of a current. This lets
+      // suspended pigment wind around a circular stroke and unwind on reversal.
+      vec2 pigmentTravel(vec2 point, vec2 firstStep, vec2 metric) {
+        vec2 upstream = point-firstStep;
+        for (int i=0; i<2; ++i) upstream -= sampleCurrent(upstream).xy;
+        vec2 offset = upstream-point;
+        vec2 excursion = offset*metric/.24;
+        return offset*inversesqrt(1.+dot(excursion,excursion));
+      }
+
+      float grainCell(vec2 cell) {
+        vec3 p = fract(cell.xyx*vec3(.1031,.1030,.0973));
+        p += dot(p,p.yzx+33.33);
+        return fract((p.x+p.y)*p.z);
+      }
+
+      float surfaceGrain(vec2 point) {
+        vec2 grain = 340.*point + vec2(phase,patternPhase.y)*13.;
+        vec2 cell = floor(grain), f = fract(grain);
+        f = f*f*(3.-2.*f);
+        float a = mix(grainCell(cell),grainCell(cell+vec2(1.,0.)),f.x);
+        float b = mix(grainCell(cell+vec2(0.,1.)),grainCell(cell+1.),f.x);
+        vec2 footprint = fwidth(grain);
+        return (2.*mix(a,b,f.y)-1.)/(1.+.27*dot(footprint,footprint));
       }
 
       // A soft union gives connected liquid a narrowing neck before pinch-off.
@@ -139,8 +167,29 @@ export function makeLiquidMaterial(seed: number, balls: Float32Array) {
         return vec3(slope,texture2D(rippleMap,(grid+.5)/size).r);
       }
 
-      vec3 skyRadiance(vec3 direction) {
-        return mix(vec3(.20,.25,.26),vec3(.70,.75,.76),smoothstep(-.70,.70,direction.y));
+      // Two neighboring swells form a traveling group; a shorter crossing
+      // wave breaks up its crests. The normal is the gradient of their height.
+      vec3 swellSurface(vec2 point) {
+        vec3 kx = vec3(8.4,10.6,-6.8), ky = vec3(9.7,7.4,13.1);
+        vec3 theta = kx*point.x + ky*point.y - idleTime*vec3(.94,1.03,1.24) + patternPhase;
+        vec3 amplitude = vec3(.00225,.00155,.0010);
+        vec3 derivative = amplitude*cos(theta);
+        return vec3(dot(derivative,kx),dot(derivative,ky),dot(amplitude,sin(theta)));
+      }
+
+      // Intersect the reflected ray with a finite overhead diffuser. Its
+      // feathered perimeter and the bounce off the opposite wall share a
+      // fixed studio coordinate system even as the artwork crosses the view.
+      vec2 studioLights(vec2 origin, vec3 direction) {
+        vec2 hit = origin + 2.1*direction.xy/max(.24,direction.z);
+        vec2 v = hit - vec2(.40,-.10);
+        vec2 edge = abs(mat2(.971,-.239,.239,.971)*v) - vec2(.61,.085);
+        float distanceToBox = length(max(edge,0.)) + min(max(edge.x,edge.y),0.);
+        float box = 1. - smoothstep(-.10,.24,distanceToBox);
+        box *= .65 + .35*box;
+        vec2 wall = (hit-vec2(1.06,-.75))*vec2(.98,1.75);
+        float bounce = 1./(1.+dot(wall,wall));
+        return vec2(box,bounce);
       }
 
       float waterFresnel(float cosine) {
@@ -157,31 +206,31 @@ export function makeLiquidMaterial(seed: number, balls: Float32Array) {
           dragOffset = current.xy;
           ripple.x = current.z;
         }
+        float scrollBlend = smoothstep(.04,.33,flow);
+        vec2 surfacePoint = panel*metric;
+        vec3 swell = swellSurface(surfacePoint-dragOffset*metric);
+        vec3 wave = swell;
+        if (hasRipples) wave += rippleSurface(panel);
+        vec2 longSlope = vec2(ripple.y*48./(3.8*aspect),-ripple.z*28./4.4);
+        wave.xy += .35*longSlope;
+        vec3 incident = normalize(vec3(.12,-.16,-1.));
         vec2 rayShift = vec2(0.);
-        vec3 skyChange = vec3(0.);
-        float transmission = 1., concentration = 0.;
-        if (hasRipples) {
-          vec3 wave = rippleSurface(panel);
+        float concentration = 0.;
+        if (scrollBlend < 1.) {
           vec3 wetNormal = normalize(vec3(-wave.xy,1.));
           vec3 up = vec3(0.,0.,1.);
-          vec3 incident = normalize(vec3(.12,-.16,-1.));
           const float eta = 1./1.333;
           const float depth = .76;
           vec3 flatRay = refract(incident,up,eta), waterRay = refract(incident,wetNormal,eta);
           // The cover is aligned with the ray through still water. A change
           // in the surface normal changes where that ray meets the cover.
           rayShift = (depth+wave.z)*waterRay.xy/(-waterRay.z) - depth*flatRay.xy/(-flatRay.z);
-          vec2 surfacePoint = panel*metric, imagePoint = surfacePoint+rayShift;
+          vec2 imagePoint = surfacePoint+rayShift;
           // For near-coaxial illumination the viewed patch also receives
           // this light bundle. Concentration is bounded at sharp focal lines.
           float surfaceArea = abs(determinant(mat2(dFdx(surfacePoint),dFdy(surfacePoint))));
           float imageArea = abs(determinant(mat2(dFdx(imagePoint),dFdy(imagePoint))));
           concentration = .24*(surfaceArea-imageArea)/max(surfaceArea+imageArea,.000000000001);
-          float f = waterFresnel(dot(-incident,wetNormal)), flatF = waterFresnel(-incident.z);
-          transmission = (1.-f)/(1.-flatF);
-          // Account for the fixed sky already reflected by perfectly flat water.
-          skyChange = f*skyRadiance(reflect(incident,wetNormal))
-                    - transmission*flatF*skyRadiance(reflect(incident,up));
         }
         // Sample the moving liquid at fixed locations. Cursor flow transports
         // material coordinates without pulling the vertices of the mesh.
@@ -255,22 +304,23 @@ export function makeLiquidMaterial(seed: number, balls: Float32Array) {
         float rim = exp(-max(0.,-sdf) / rimWidth);
         // A traveling wave bends the artwork along its slope. Carry the rim
         // fully with the current and scale back the shift through the center.
-        float scrollBlend = smoothstep(.04,.33,flow);
         vec2 slope = vec2(ripple.y/aspect,-.53*ripple.z);
         vec2 waveLens = 2.6 * slope;
         waveLens /= 1. + length(waveLens)/.024;
         float pointerPass = (hasCurrent || hasRipples) ? 1.-scrollBlend : 0.;
         vec2 waveUv = mix(waveLens/metric,2.*ripple.yz,scrollBlend);
-        waveUv = mix(waveUv,rayShift/metric,pointerPass);
+        waveUv = mix(waveUv,rayShift/metric,1.-scrollBlend);
         vec2 lens = q-sheet - (1.-scrollBlend)*(1.-perimeter)*ripple.x*vec2(.4,.64);
         vec2 drag = dragOffset * metric;
-        // The current carries the perimeter. Graphics below the central
-        // surface stay on the image plane and move optically through refraction.
+        // Carry the rim with the current and pull the image through its interior.
         vec2 flowUv = .5 + panel + (.65*lens - drag*perimeter)/metric + waveUv;
+        if (hasCurrent && scrollBlend < 1.) {
+          flowUv += pigmentTravel(panel,dragOffset,metric)*(1.-perimeter)*(1.-scrollBlend);
+        }
         flowUv = (1.-parcelShare)*flowUv + parcelUv;
         flowUv -= normal * rim * rimLens / metric;
         vec2 reflected = 1. - abs(mod(flowUv, 2.) - 1.);
-        vec3 color = texture2D(art, .5 + (reflected-.5)*crop).rgb;
+        vec3 color = texture2D(art, cropAnchor + (reflected-cropAnchor)*crop).rgb;
         float light = pow(max(dot(normal, normalize(vec2(-.52,.85))),0.), 3.);
         float glint = .5 + .5 * sin(8.*panel.x - 6.*panel.y - clock + phase);
         light += .21 * glint * glint * (1. - flow);
@@ -282,10 +332,31 @@ export function makeLiquidMaterial(seed: number, balls: Float32Array) {
         float rippleLight = (1.-pointerPass)*mix(crest,scrollLight,scrollBlend);
         vec3 reflection = mix(vec3(.16,.20,.21)+.20*color,vec3(.80,.92,1.),scrollBlend);
         color = color*(1. + min(0.,rippleLight)) + max(0.,rippleLight)*reflection;
-        float wet = pointerPass*(1.-parcelShare);
-        color = mix(color,color*(1.+concentration)*transmission + skyChange,wet);
+        color *= 1. + concentration*(1.-scrollBlend)*(1.-parcelShare);
+        // The lip and spherical bead turn the same incident light as the
+        // traveling wave. Still water retains a faint image of the diffuser.
+        vec2 facing = wave.xy*(1.-parcelShare) - .35*rim*vec2(normal.x,-normal.y);
+        vec3 wetNormal = normalize(vec3(-facing,1.));
+        vec3 flatRay = vec3(incident.xy,-incident.z);
+        vec2 studioPoint = (gl_FragCoord.xy-.5*viewportSize)/viewportSize.y;
+        float f = waterFresnel(dot(-incident,wetNormal));
+        float flatF = waterFresnel(-incident.z);
+        vec2 sources = f*studioLights(studioPoint,reflect(incident,wetNormal))
+                     - flatF*studioLights(studioPoint,flatRay)*vec2(.84,1.);
+        sources.x *= 1.10;
+        vec3 reflectedLight = vec3(3.9,4.0,4.02)*sources.x
+                            + vec3(.64,.60,.54)*sources.y + vec3(.16)*(f-flatF);
+        // Filmic headroom in the whites; a reflected dark wall cannot remove
+        // more light than the original project texture supplies.
+        vec3 lift = max(reflectedLight,0.);
+        color += lift/(1.+2.8*lift)*max(1.-color,0.)
+               + min(reflectedLight,0.)*color/(color+.09);
         gl_FragColor = vec4(color,coverage);
         #include <colorspace_fragment>
+        vec2 film = (1.-parcelShare)*sheetPanel + parcelUv - .5*parcelShare;
+        float luminance = dot(gl_FragColor.rgb,vec3(.2126,.7152,.0722));
+        float exposure = smoothstep(0.,.10,min(luminance,1.-luminance));
+        gl_FragColor.rgb += surfaceGrain(film*metric)*(.005+.019*exposure);
       }
     `,
   });

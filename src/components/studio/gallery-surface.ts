@@ -4,6 +4,7 @@ import {
 } from "three";
 import { makeCapillarySurface } from "./gallery-capillary";
 import { makeLiquidMaterial } from "./gallery-liquid-material";
+import { galleryCovers } from "./gallery-covers";
 import { makeWater } from "./gallery-water";
 import { GalleryDroplets } from "./gallery-droplets";
 import { makeGalleryLigaments } from "./gallery-ligament";
@@ -57,6 +58,7 @@ export function mountGallerySurface(art: HTMLElement, canvas: HTMLCanvasElement)
   const panels = Array.from(art.querySelectorAll<HTMLAnchorElement>(".gallery-panel"));
   const surfaces = panels.map(panel => {
     const key = panel.pathname;
+    const cover = galleryCovers[panel.dataset.projectId ?? ""];
     const seed = projectSeed(key);
     const water = makeWater(seed, columns, rows);
     const beads = new GalleryDroplets(key);
@@ -72,15 +74,16 @@ export function mountGallerySurface(art: HTMLElement, canvas: HTMLCanvasElement)
     currentMap.minFilter = currentMap.magFilter = LinearFilter;
     currentMap.needsUpdate = true;
     const material = makeLiquidMaterial(seed, beads.balls);
+    if (cover) material.uniforms.cropAnchor.value.set(cover.position[0], 1 - cover.position[1]);
     material.uniforms.currentMap.value = currentMap;
     material.uniforms.ligamentNodes.value = ligaments.nodes;
     material.uniforms.ligamentSources.value = ligaments.sources;
     const rim = makeGalleryRim(material.uniforms.phase.value, columns, rows, water);
     const mesh = new Mesh(geometry, material);
     scene.add(mesh);
-    return { panel, image: panel.querySelector("img")!, water, beads, ligaments, absorb, rim, field, pixels, currentMap, material,
+    return { panel, cover, image: panel.querySelector("img")!, water, beads, ligaments, absorb, rim, field, pixels, currentMap, material,
       mesh, geometry, seed, flow: 0, waterActive: false, ripples: null as ReturnType<typeof makeRippleMap> | null,
-      texture: null as Texture | null };
+      texture: null as Texture<HTMLImageElement> | null };
   });
 
   function renderIdle(dt: number) {
@@ -205,7 +208,8 @@ export function mountGallerySurface(art: HTMLElement, canvas: HTMLCanvasElement)
     camera.updateProjectionMatrix();
     const aspect = panelWidth / panelHeight;
     for (const surface of surfaces) {
-      const { material, image } = surface;
+      const { material, texture } = surface;
+      material.uniforms.viewportSize.value.set(canvas.width, canvas.height);
       if (surface.ripples && Math.abs(surface.ripples.aspect - aspect) > .001) {
         surface.ripples.texture.dispose();
         surface.ripples = null;
@@ -213,9 +217,10 @@ export function mountGallerySurface(art: HTMLElement, canvas: HTMLCanvasElement)
         material.uniforms.hasRipples.value = false;
       }
       material.uniforms.aspect.value = aspect;
-      if (!image.naturalWidth) continue;
+      if (!texture) continue;
+      const image = texture.image;
       const ratio = aspect / (image.naturalWidth / image.naturalHeight);
-      material.uniforms.crop.value.set(Math.min(1, ratio), Math.min(1, 1 / ratio));
+      material.uniforms.crop.value.set(Math.min(1, ratio), Math.min(1, 1 / ratio)).divideScalar(surface.cover?.zoom ?? 1);
     }
     draw(position, flex);
   }
@@ -224,9 +229,13 @@ export function mountGallerySurface(art: HTMLElement, canvas: HTMLCanvasElement)
   resize();
   stage.dataset.sand = "ready";
   for (const surface of surfaces) {
-    surface.image.decode().then(() => {
+    // Three sizes the mip chain from image.width. Keep gallery CSS sizing
+    // off the texture source so even a small cover gets valid mip levels.
+    const artwork = new Image();
+    artwork.src = surface.image.currentSrc || surface.image.src;
+    artwork.decode().then(() => {
       if (disposed || renderer.getContext().isContextLost()) return;
-      const texture = new Texture(surface.image);
+      const texture = new Texture(artwork);
       texture.colorSpace = SRGBColorSpace;
       texture.needsUpdate = true;
       surface.texture = texture;
@@ -238,7 +247,10 @@ export function mountGallerySurface(art: HTMLElement, canvas: HTMLCanvasElement)
   function stirAt(startX: number, startY: number, endX: number, endY: number, elapsedMs: number) {
     const rect = art.getBoundingClientRect();
     if (!rect.width || !rect.height) return false;
-    sand.point((endX - rect.left) / rect.width, (rect.bottom - endY) / rect.height);
+    sand.stroke(
+      (startX - rect.left) / rect.width, (rect.bottom - startY) / rect.height,
+      (endX - rect.left) / rect.width, (rect.bottom - endY) / rect.height, elapsedMs,
+    );
     const index = Math.round(position);
     const offset = index - position;
     const surface = surfaces[index];
@@ -276,7 +288,8 @@ export function mountGallerySurface(art: HTMLElement, canvas: HTMLCanvasElement)
       stir(hit.t);
       const incidence = dirX * hit.nx + dirY * hit.ny;
       const contactSpeed = speed * (.35 + .65 * Math.abs(incidence));
-      const strength = contactSpeed ** 2 / (contactSpeed ** 2 + 1.2 ** 2);
+      const halfStrengthSpeed = 1.2 - .46 * Math.max(0, incidence);
+      const strength = contactSpeed ** 2 / (contactSpeed ** 2 + halfStrengthSpeed ** 2);
       const hx = x + dx * hit.t, hy = y + dy * hit.t;
       // A moving bow can briefly overtake the pointer. Do not kick the same
       // patch twice as the cursor catches up, but allow immediate reversals.
@@ -293,7 +306,7 @@ export function mountGallerySurface(art: HTMLElement, canvas: HTMLCanvasElement)
     stir(1);
     return true;
   }
-  return { draw, renderIdle, stirAt, resetPointer: sand.resetPointer, dispose() {
+  return { draw, renderIdle, stirAt, get sandActive() { return sand.active; }, resetPointer: sand.resetPointer, dispose() {
     disposed = true;
     delete stage.dataset.sand;
     sand.dispose();

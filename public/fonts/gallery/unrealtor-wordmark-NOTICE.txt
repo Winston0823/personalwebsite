@@ -1,0 +1,8 @@
+The Unrealtor wordmark
+
+Original artwork: The Unrealtor, developed by Homestyle Interactive and
+published by USC Games. Source asset: Assets/UI/Sprites/unrealtor-logo.png.
+
+This WOFF2 packages the existing game's wordmark outlines for the project
+title in Winston Gu's portfolio. It contains only the lettering in that
+wordmark and its original title compositions.

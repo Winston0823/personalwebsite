@@ -11,6 +11,7 @@ import "./work-gallery.css";
 export default function Home() {
   return (
     <div className="studio">
+      {process.env.NODE_ENV === "development" && <link rel="stylesheet" href="/gallery-type-preview.css" />}
       <a className="skip-link" href="#main">
         Skip to content
       </a>

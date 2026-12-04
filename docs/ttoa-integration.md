@@ -30,7 +30,7 @@ Typography affects interface text; title and tutorial artwork retain their baked
 
 ## Devices and persistence
 
-Phone and laptop frames are browser viewports, not native OS emulators. Device changes retain the same iframe and game session. Input changes and Restart deliberately reload it. Drag mode skips camera acquisition and MediaPipe preloading. Camera mode keeps the app's explicit start gesture and permission flow.
+The phone and laptop use Blender models with a live browser viewport projected onto the glass. In **Move around**, drag to rotate, Shift-drag to pan, and scroll to zoom. On touchscreens, use two fingers to pan and pinch. **Return to app** restores the interactive front view. Posing and changing devices preserve the iframe and its game session. Input changes and Restart reload the game. Drag mode skips camera acquisition and MediaPipe preloading. Camera mode keeps the app's explicit start gesture and permission flow.
 
 Three source-controlled loadouts are provided. Custom named loadouts are browser-local and export as JSON with the source commit and settings. The prototype catalog is source controlled; shared saving, authentication, and automatic repository build/deploy are future work.
 

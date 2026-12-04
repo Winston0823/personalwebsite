@@ -53,6 +53,7 @@ export default function SandboxComments({
   notesRevision = 0,
   prototypeRef,
   prototypeOrigin,
+  suspended = false,
 }: {
   project: string;
   context: unknown;
@@ -62,6 +63,7 @@ export default function SandboxComments({
   notesRevision?: number;
   prototypeRef: RefObject<HTMLIFrameElement | null>;
   prototypeOrigin: string;
+  suspended?: boolean;
 }) {
   const layer = useRef<HTMLDivElement>(null);
   const threadRef = useRef<HTMLElement>(null);
@@ -341,6 +343,7 @@ export default function SandboxComments({
   }, [project, notesRevision]);
   useEffect(() => {
     const escape = (event: KeyboardEvent) => {
+      if (suspended) return;
       const target = event.target;
       if (
         event.key.toLowerCase() === "c" &&
@@ -370,7 +373,7 @@ export default function SandboxComments({
     };
     window.addEventListener("keydown", escape, true);
     return () => window.removeEventListener("keydown", escape, true);
-  }, [placing, draft, expanded]);
+  }, [placing, draft, expanded, suspended]);
 
   async function post() {
     if (!draft || !text.trim() || busy || !ready) return;
@@ -530,7 +533,7 @@ export default function SandboxComments({
   }, [message]);
 
   return (
-    <div ref={layer} className="comments-layer" aria-label="Prototype comments">
+    <div ref={layer} className="comments-layer" data-suspended={suspended} inert={suspended} aria-label="Prototype comments">
       {placing && screen && (
         <button
           className="comment-placement"

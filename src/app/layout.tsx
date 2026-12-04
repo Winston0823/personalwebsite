@@ -3,6 +3,7 @@ import localFont from "next/font/local";
 import { Analytics } from "@vercel/analytics/next";
 
 import { PERF_TIER_SCRIPT } from "@/lib/perf-tier";
+import LiquidRouteTransition from "@/components/studio/LiquidRouteTransition";
 import "./globals.css";
 
 // Display face — Chubbo (Fontshare), variable 200-700. Carries every heading,
@@ -109,7 +110,9 @@ export default function RootLayout({
         <link rel="stylesheet" href="https://use.typekit.net/ovr8aqn.css" />
       </head>
       <body className="min-h-screen antialiased" suppressHydrationWarning>
-        <div className="relative z-10">{children}</div>
+        <LiquidRouteTransition>
+          <div className="relative z-10">{children}</div>
+        </LiquidRouteTransition>
         <Analytics />
       </body>
     </html>

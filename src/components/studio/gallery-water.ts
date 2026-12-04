@@ -222,6 +222,10 @@ export function makeWater(seed: number, columns = 49, rows = 29) {
   const resolution = .5 * ((columns - 1) / 48 + (rows - 1) / 28);
   const cSquared = ((28 + random() * 9) * resolution) ** 2;
   const drag = 3.8 + random();
+  // Irregular render intervals can repeatedly excite the shortest grid waves
+  // when the integrator changes step size. Keep its clock independent of RAF.
+  const waveStep = 1 / Math.max(120, 1.6 * Math.sqrt(cSquared));
+  let waveTime = 0;
   let previousBend = 0, awake = false;
   const incomingWave = new Float32Array(height.length * 2);
   let uptakeTime = 0;
@@ -328,16 +332,18 @@ export function makeWater(seed: number, columns = 49, rows = 29) {
       }
       if (flowing) awake = true;
       if (!awake) return false;
-      // Finite-difference shallow-water wave with reflecting walls. Substeps keep
-      // the wave speed below one cell per step even after a slow render frame.
-      const elapsed = Math.min(dt, .075);
-      const steps = Math.ceil(elapsed * Math.max(120, 1.6 * Math.sqrt(cSquared))), h = elapsed / steps;
+      // Accumulate partial ticks so a high-refresh frame can draw the last
+      // surface state and a slower frame can advance several whole ticks.
+      waveTime += Math.min(dt, .075);
+      const steps = Math.floor(waveTime / waveStep);
+      if (!steps) return true;
+      waveTime -= steps * waveStep;
       let peak = 0;
       for (let step = 0; step < steps; step++) {
         if (uptakeTime > 0) {
           // A crossing or returning bead presses on the sheet over several
           // frames. Unforced scroll waves retain their original initial state.
-          const share = uptakeTime <= h ? 1 : 1 - Math.exp(-h / .042);
+          const share = uptakeTime <= waveStep ? 1 : 1 - Math.exp(-waveStep / .042);
           for (let i = 0; i < height.length; i++) {
             const j = 2 * i;
             const dh = share * incomingWave[j], dv = share * incomingWave[j + 1];
@@ -346,7 +352,7 @@ export function makeWater(seed: number, columns = 49, rows = 29) {
             incomingWave[j] -= dh;
             incomingWave[j + 1] -= dv;
           }
-          uptakeTime = Math.max(0, uptakeTime - h);
+          uptakeTime = Math.max(0, uptakeTime - waveStep);
         }
         for (let row = 0; row < rows; row++) {
           const top = Math.max(0, row - 1) * columns;
@@ -357,18 +363,19 @@ export function makeWater(seed: number, columns = 49, rows = 29) {
             const right = col + 1 < columns ? i + 1 : i;
             const laplacian = height[left] + height[right] + height[top + col]
               + height[bottom + col] - 4 * height[i];
-            velocity[i] += h * (cSquared * laplacian - drag * velocity[i]);
+            velocity[i] += waveStep * (cSquared * laplacian - drag * velocity[i]);
           }
         }
         peak = 0;
         for (let i = 0; i < height.length; i++) {
-          height[i] += h * velocity[i];
+          height[i] += waveStep * velocity[i];
           peak = Math.max(peak, Math.abs(height[i]), .1 * Math.abs(velocity[i]));
         }
       }
       if (peak < .00025 && uptakeTime === 0 && !flowing) {
         height.fill(0);
         velocity.fill(0);
+        waveTime = 0;
         awake = false;
       }
       return awake || flowing;

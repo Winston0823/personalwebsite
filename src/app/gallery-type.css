@@ -1,0 +1,70 @@
+@font-face {
+  font-family: "Audiowide";
+  src: url("/fonts/gallery/audiowide-latin.woff2") format("woff2");
+  font-display: swap;
+}
+@font-face {
+  font-family: "League Gothic";
+  src: url("/fonts/gallery/league-gothic-latin.woff2") format("woff2");
+  font-display: swap;
+}
+@font-face {
+  font-family: "Libre Caslon Display";
+  src: url("/fonts/gallery/libre-caslon-display.woff2") format("woff2");
+  font-display: swap;
+}
+@font-face {
+  font-family: "Viaoda Libre";
+  src: url("/fonts/gallery/viaoda-libre.woff2") format("woff2");
+  font-display: swap;
+}
+@font-face {
+  font-family: "STIX Two Text";
+  src: url("/fonts/gallery/stix-two-text-semibold-italic.woff2") format("woff2");
+  font-style: italic;
+  font-weight: 600;
+  font-display: swap;
+}
+@font-face {
+  font-family: "Unrealtor Wordmark";
+  src: url("/fonts/gallery/unrealtor-wordmark.woff2") format("woff2");
+  font-display: swap;
+}
+
+.gallery-copy[data-project="usc-formula-electric"] {
+  --title-face: "Nevera", "Audiowide", sans-serif;
+  --title-size: .91;
+  --title-leading: 1.06;
+  --title-tracking: -.016em;
+}
+.gallery-copy[data-project="assassins-weakness-is-love"] {
+  --title-face: "Paceon", "League Gothic", sans-serif;
+  --title-size: 1.23;
+  --title-leading: .9;
+  --title-tracking: .008em;
+  text-wrap: balance;
+}
+.gallery-copy[data-project="the-sublime"] {
+  --title-face: "Hecta Ahera", "STIX Two Text", serif;
+  --title-style: italic;
+  --title-weight: 600;
+  --title-size: 1.10;
+}
+.gallery-copy[data-project="the-unrealtor"] {
+  --title-face: "Unrealtor Wordmark", sans-serif;
+  --title-size: 1.19;
+  --title-tracking: 0em;
+  --title-leading: .94;
+}
+.gallery-copy[data-project="dreaming"] {
+  --title-face: "Viaoda Libre", serif;
+  --title-size: 1.19;
+  --title-tracking: -.018em;
+}
+.gallery-copy[data-project="ambit"] {
+  --title-face: "Distrampler", "Libre Caslon Display", serif;
+  --title-size: 1.27;
+  --title-tracking: -.032em;
+}
+.gallery-title-article { font-size: .318em; line-height: 1; }
+.gallery-title-article[data-stacked="true"] { display: block; }

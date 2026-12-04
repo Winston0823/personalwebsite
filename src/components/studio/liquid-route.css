@@ -1,0 +1,29 @@
+.liquid-route {
+  position: fixed;
+  inset: 0;
+  z-index: 10000;
+  overflow: hidden;
+  touch-action: none;
+}
+.liquid-route[hidden],
+.liquid-route canvas[hidden],
+.liquid-route[data-surface="metal"] svg {
+  display: none;
+}
+.liquid-route canvas,
+.liquid-route svg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+html[data-liquid-route] {
+  scrollbar-width: none;
+}
+html[data-liquid-route]::-webkit-scrollbar {
+  display: none;
+}
+html[data-liquid-route] :is(.portfolio-nav, .gallery-stage, .studio-footer, .lab-main) {
+  translate: var(--route-slide, 0vw) 0;
+  will-change: translate;
+}

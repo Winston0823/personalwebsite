@@ -18,7 +18,7 @@ export function makeCapillarySurface(panelAspect: number) {
   const velocity = new Float32Array(field.length), pressure = new Float32Array(field.length);
   const potential = new Float32Array(field.length), drag = new Float32Array(field.length);
   const strokes: Stroke[] = [];
-  let duration = 0, awake = false;
+  let duration = 0, carriedTime = 0, awake = false;
   let left = width, right = 0, top = height, bottom = 0;
   let travelX = 0, travelY = 0;
 
@@ -29,7 +29,8 @@ export function makeCapillarySurface(panelAspect: number) {
   const horizontal = xx - 2 * diagonal, vertical = yy - 2 * diagonal;
   const center = -2 * (horizontal + vertical + 2 * diagonal);
   const maxK2 = 4 * (xx + yy);
-  const stepLimit = Math.min(1 / 100, 1.50 / Math.sqrt((gravity + tension * maxK2) * maxK2));
+  const h = Math.min(1 / 120, 1.50 / Math.sqrt((gravity + tension * maxK2) * maxK2));
+  const uptake = 1 - Math.exp(-h / .017);
 
   for (let row = 0; row < height; row++) {
     for (let col = 0; col < width; col++) {
@@ -91,9 +92,14 @@ export function makeCapillarySurface(panelAspect: number) {
 
   function advance(dt: number) {
     if (!awake || !(dt > 0) || !Number.isFinite(dt)) return awake;
-    const elapsed = Math.min(.10, dt);
-    const steps = Math.ceil(elapsed / stepLimit), h = elapsed / steps;
-    const uptake = 1 - Math.exp(-h / .017);
+    // Alternating long and short display frames can feed the shortest waves
+    // energy through a varying integration step. Keep all physics steps equal,
+    // including after a stall; input stays queued between high-refresh draws.
+    carriedTime += Math.min(.10, dt);
+    const steps = Math.floor((carriedTime + 1e-10) / h);
+    if (!steps) return true;
+    const elapsed = steps * h;
+    carriedTime = Math.max(0, carriedTime - elapsed);
     const contactTime = Math.min(duration, elapsed), scale = contactTime > 0 ? duration / contactTime : 1;
     let segment = 0, consumed = 0, within = 0, peak = 0;
     for (let step = 0; step < steps; step++) {
@@ -136,6 +142,7 @@ export function makeCapillarySurface(panelAspect: number) {
       field.fill(0); velocity.fill(0); pressure.fill(0); potential.fill(0);
       left = width; right = 0; top = height; bottom = 0;
       travelX = travelY = 0;
+      carriedTime = 0;
       awake = false;
     }
     strokes.length = 0;

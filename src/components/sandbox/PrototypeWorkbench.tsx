@@ -1,6 +1,7 @@
 "use client";
 
 import {
+  useCallback,
   useEffect,
   useLayoutEffect,
   useRef,
@@ -19,11 +20,13 @@ import {
   Laptop,
   PaperPlaneTilt,
   Check,
-  CornersOut,
-  ArrowsInSimple,
+  Cube,
+  Cursor,
+  ArrowUUpLeft,
   CircleNotch,
 } from "@phosphor-icons/react";
 import SandboxComments from "./SandboxComments";
+import DeviceStudio, { deviceStudioMetrics } from "./DeviceStudio";
 import { fitScale, type ScreenBounds } from "@/lib/sandbox-geometry";
 import StudioNav from "@/components/studio/StudioNav";
 import {
@@ -176,7 +179,7 @@ export default function PrototypeWorkbench({
       }
     };
     const escape = (event: KeyboardEvent) => {
-      if (event.key === "Escape") {
+      if (event.key === "Escape" && narrow.matches && !event.defaultPrevented) {
         setProjectsOpen(false);
         setStylesOpen(false);
       }
@@ -190,6 +193,13 @@ export default function PrototypeWorkbench({
     };
   }, []);
   const [device, setDevice] = useState<"phone" | "laptop">("phone");
+  const [moving, setMoving] = useState(false);
+  const [canMove, setCanMove] = useState(false);
+  const moveButton = useRef<HTMLButtonElement>(null);
+  const returnToApp = useCallback(() => {
+    setMoving(false);
+    moveButton.current?.focus({ preventScroll: true });
+  }, []);
   const [input, setInput] = useState<"touch" | "camera">("camera");
   const [settings, setSettings] = useState<LabSettings>(originalSettings);
   const [preset, setPreset] = useState("original");
@@ -236,9 +246,7 @@ export default function PrototypeWorkbench({
     { phase: "title", timeLeft: 30 },
   );
   const frameRef = useRef<HTMLIFrameElement>(null);
-  const stageRef = useRef<HTMLDivElement>(null);
   const viewportRef = useRef<HTMLDivElement>(null);
-  const scaledRef = useRef<HTMLDivElement>(null);
   const requestId = useRef(0);
   const lastAck = useRef(0);
   const origin = new URL(previewUrl).origin;
@@ -254,87 +262,30 @@ export default function PrototypeWorkbench({
     setRunState({ phase: "title", timeLeft: 30 });
     setFrameUrl(url.href);
   }, [previewUrl, input, restart]);
-  useEffect(() => {
-    const stage = stageRef.current;
+  useLayoutEffect(() => {
+    const stage = viewportRef.current;
     if (!stage) return;
     const measure = () => {
-      const canvas = stage.querySelector<HTMLElement>(".device-canvas");
-      if (!canvas) return;
-      const css = getComputedStyle(canvas);
-      const padding = {
-        horizontal: parseFloat(css.paddingLeft) + parseFloat(css.paddingRight),
-        vertical: parseFloat(css.paddingTop) + parseFloat(css.paddingBottom),
-      };
-      setScale(
-        zoom === "actual"
-          ? 1
-          : zoom === "custom"
-            ? manualScale
-            : fitScale(
-                { width: stage.clientWidth, height: stage.clientHeight },
-                {
-                  width: device === "phone" ? 402 : 1352,
-                  height: device === "phone" ? 786 : 848,
-                },
-                padding,
-              ),
+      const padding = getComputedStyle(stage);
+      const fitted = fitScale(
+        {
+          width: stage.clientWidth,
+          height: stage.clientHeight - parseFloat(padding.getPropertyValue("--studio-dock-space")),
+        },
+        deviceStudioMetrics[device],
+        {
+          horizontal: parseFloat(padding.getPropertyValue("--fit-margin-x")) * 2,
+          vertical: parseFloat(padding.getPropertyValue("--fit-margin-y")) * 2,
+        },
       );
+      setScale(zoom === "fit" ? fitted : zoom === "actual" ? 1 : manualScale);
     };
     const observer = new ResizeObserver(measure);
     observer.observe(stage);
     measure();
     return () => observer.disconnect();
   }, [device, zoom, manualScale, fitRequest]);
-  useLayoutEffect(() => {
-    if (zoom === "fit") stageRef.current?.scrollTo({ left: 0, top: 0 });
-  }, [scale, zoom, fitRequest]);
-  useLayoutEffect(() => {
-    const viewport = viewportRef.current,
-      stage = stageRef.current,
-      scaled = scaledRef.current;
-    if (!viewport || !stage || !scaled) return;
-    let frame = 0;
-    const measure = () => {
-      frame = 0;
-      const app = frameRef.current;
-      if (!app) return;
-      const bounds = viewport.getBoundingClientRect(),
-        rect = app.getBoundingClientRect();
-      const next = {
-        left: rect.left - bounds.left,
-        top: rect.top - bounds.top,
-        width: rect.width,
-        height: rect.height,
-      };
-      setScreen((current) =>
-        current &&
-        Object.keys(next).every(
-          (key) =>
-            Math.abs(
-              current[key as keyof ScreenBounds] -
-                next[key as keyof ScreenBounds],
-            ) < 0.1,
-        )
-          ? current
-          : next,
-      );
-    };
-    const queue = () => {
-      if (!frame) frame = requestAnimationFrame(measure);
-    };
-    const observer = new ResizeObserver(queue);
-    observer.observe(viewport);
-    observer.observe(scaled);
-    stage.addEventListener("scroll", queue, { passive: true });
-    window.addEventListener("resize", queue);
-    queue();
-    return () => {
-      cancelAnimationFrame(frame);
-      observer.disconnect();
-      stage.removeEventListener("scroll", queue);
-      window.removeEventListener("resize", queue);
-    };
-  }, [device, frameUrl, scale]);
+
   useEffect(() => {
     if (!frameUrl) return;
     const hello = () =>
@@ -532,6 +483,17 @@ export default function PrototypeWorkbench({
             } as CSSProperties
           }
         >
+          {(projectsOpen || stylesOpen) && (
+            <button
+              type="button"
+              className="lab-drawer-backdrop"
+              aria-label="Close open drawer"
+              onClick={() => {
+                setProjectsOpen(false);
+                setStylesOpen(false);
+              }}
+            />
+          )}
           <aside
             id="project-drawer"
             className="project-drawer"
@@ -589,6 +551,32 @@ export default function PrototypeWorkbench({
               <div className="lab-title-group">
                 <h1>Fisherman’s Nose</h1>
                 <span className="prototype-version">v1</span>
+                <div className="lab-heading-actions">
+                  <div
+                    className="preview-toolbar"
+                    role="group"
+                    aria-label="Prototype actions"
+                  >
+                    <button
+                      className="lab-icon-button"
+                      aria-label="Restart prototype"
+                      title="Restart prototype"
+                      onClick={() => setRestart((value) => value + 1)}
+                    >
+                      <ArrowCounterClockwise size={18} />
+                    </button>
+                    <a
+                      className="lab-source"
+                      aria-label="Open prototype in a new tab"
+                      title="Open prototype in a new tab"
+                      href={ttoaPrototype.liveUrl}
+                      target="_blank"
+                      rel="noreferrer"
+                    >
+                      <ArrowSquareOut size={20} />
+                    </a>
+                  </div>
+                </div>
               </div>
               <div
                 className="device-tabs"
@@ -618,120 +606,50 @@ export default function PrototypeWorkbench({
                   />
                 </button>
               </div>
-              <div className="lab-heading-actions">
-                <div
-                  className="preview-toolbar"
-                  role="group"
-                  aria-label="Prototype actions"
-                >
-                  <button
-                    className="lab-icon-button"
-                    aria-label="Restart prototype"
-                    title="Restart prototype"
-                    onClick={() => setRestart((value) => value + 1)}
-                  >
-                    <ArrowCounterClockwise size={18} />
-                  </button>
-                  <a
-                    className="lab-source"
-                    aria-label="Open prototype in a new tab"
-                    title="Open prototype in a new tab"
-                    href={ttoaPrototype.liveUrl}
-                    target="_blank"
-                    rel="noreferrer"
-                  >
-                    <ArrowSquareOut size={20} />
-                  </a>
-                </div>
-              </div>
             </div>
-            <div className="stage-viewport" ref={viewportRef}>
-              <div className="device-stage" ref={stageRef}>
-                <div className="device-canvas">
-                  <div
-                    className="scaled-device"
-                    ref={scaledRef}
-                    style={{
-                      width:
-                        (device === "phone" ? 402 : 1304) *
-                        Math.max(0.01, scale),
-                      height:
-                        (device === "phone" ? 786 : 836) *
-                        Math.max(0.01, scale),
+            <div className="stage-viewport" ref={viewportRef} data-device={device}>
+              <DeviceStudio
+                device={device}
+                scale={scale}
+                moving={moving}
+                resetKey={fitRequest}
+                onScreenChange={setScreen}
+                onAvailabilityChange={setCanMove}
+                onExitMove={returnToApp}
+              >
+                {frameUrl && (
+                  <iframe
+                    key={`${restart}-${frameUrl}`}
+                    ref={frameRef}
+                    src={frameUrl}
+                    title="Fisherman’s Nose interactive prototype"
+                    width={device === "phone" ? 402 : 1280}
+                    height={device === "phone" ? 874 : 832}
+                    allow="camera; autoplay; fullscreen; web-share"
+                    sandbox="allow-scripts allow-same-origin allow-forms allow-downloads allow-popups allow-modals"
+                    referrerPolicy="strict-origin-when-cross-origin"
+                    onLoad={() => {
+                      setLoaded(true);
+                      frameRef.current?.contentWindow?.postMessage(
+                        { type: "winston:hello", version: 1 },
+                        origin,
+                      );
                     }}
-                  >
-                    <div
-                      className="mirroring-toolbar"
-                      aria-label="Simulator sizing"
-                    >
-                      <span>{device === "phone" ? "iPhone" : "Laptop"}</span>
-                      <button
-                        aria-label="Fit simulator"
-                        title="Fit to canvas"
-                        aria-pressed={zoom === "fit"}
-                        onClick={fitToCanvas}
-                      >
-                        <CornersOut size={15} />
-                      </button>
-                      <button
-                        aria-label="Actual size"
-                        title="Actual size · 100%"
-                        aria-pressed={zoom === "actual"}
-                        onClick={() => setZoom("actual")}
-                      >
-                        <ArrowsInSimple size={15} />
-                      </button>
-                    </div>
-                    <div
-                      className={`device-hardware device-${device}`}
-                      style={{ transform: `scale(${Math.max(0.01, scale)})` }}
-                    >
-                      {device === "phone" && (
-                        <div className="phone-status-bar" aria-hidden="true">
-                          <span className="device-island" />
-                        </div>
-                      )}
-                      {frameUrl && (
-                        <iframe
-                          key={`${restart}-${frameUrl}`}
-                          ref={frameRef}
-                          src={frameUrl}
-                          title="Fisherman’s Nose interactive prototype"
-                          width={device === "phone" ? 390 : 1280}
-                          height={device === "phone" ? 694 : 800}
-                          allow="camera; autoplay; fullscreen; web-share"
-                          sandbox="allow-scripts allow-same-origin allow-forms allow-downloads allow-popups allow-modals"
-                          referrerPolicy="strict-origin-when-cross-origin"
-                          onLoad={() => {
-                            setLoaded(true);
-                            frameRef.current?.contentWindow?.postMessage(
-                              { type: "winston:hello", version: 1 },
-                              origin,
-                            );
-                          }}
-                          onError={() => {
-                            setLoaded(true);
-                            setStatus("error");
-                          }}
-                        />
-                      )}
-                      {!loaded && (
-                        <div className="simulator-loading" role="status">
-                          <CircleNotch size={26} />
-                          <span>Opening prototype…</span>
-                        </div>
-                      )}
-                      {device === "phone" && (
-                        <span
-                          className="device-home-indicator"
-                          aria-hidden="true"
-                        />
-                      )}
-                    </div>
+                    onError={() => {
+                      setLoaded(true);
+                      setStatus("error");
+                    }}
+                  />
+                )}
+                {!loaded && (
+                  <div className="studio-display-loading" role="status">
+                    <CircleNotch size={26} />
+                    <span>Opening prototype…</span>
                   </div>
-                </div>
-              </div>
+                )}
+              </DeviceStudio>
               <SandboxComments
+                suspended={moving}
                 project="ttoa"
                 context={{ device, settings }}
                 screen={screen}
@@ -750,8 +668,48 @@ export default function PrototypeWorkbench({
                 }
               />
             </div>
-            <div className="canvas-statusbar">
-              <div className="canvas-zoom">
+            <div className="canvas-statusbar" data-moving={moving}>
+              <div className="studio-mode-controls">
+                <button
+                  ref={moveButton}
+                  type="button"
+                  className="studio-move-button"
+                  aria-label="Move around"
+                  aria-pressed={moving}
+                  disabled={!canMove && !moving}
+                  title={
+                    moving
+                      ? "Return to the interactive prototype"
+                      : "Rotate, pan, and zoom the device"
+                  }
+                  onClick={() => setMoving(!moving)}
+                >
+                  {moving ? <Cursor size={17} /> : <Cube size={18} />}
+                  {moving ? "Return to app" : "Move around"}
+                </button>
+                {moving && (
+                  <button
+                    type="button"
+                    className="studio-reset-view"
+                    title="Reset view"
+                    aria-label="Reset view"
+                    onClick={fitToCanvas}
+                  >
+                    <ArrowUUpLeft size={17} />
+                  </button>
+                )}
+              </div>
+              {moving && (
+                <span className="move-instructions">
+                  <span className="mouse-gestures">
+                    Drag to rotate · Shift-drag to pan · Scroll to zoom
+                  </span>
+                  <span className="touch-gestures">
+                    Drag to rotate · Two fingers to pan and zoom
+                  </span>
+                </span>
+              )}
+              <div className="canvas-zoom" hidden={moving}>
                 <button aria-pressed={zoom === "fit"} onClick={fitToCanvas}>
                   Fit
                 </button>
@@ -870,14 +828,20 @@ export default function PrototypeWorkbench({
                   <h2 id="editor-title">Style & feel</h2>
                 </div>
 
-                <button
-                  className="lab-icon-button"
-                  aria-label="Reset to original loadout"
-                  disabled={locked}
-                  onClick={() => choose("original")}
-                >
-                  <ArrowCounterClockwise size={17} />
-                </button>
+                <div className="editor-heading-actions">
+                  <button
+                    className="lab-icon-button"
+                    title="Reset to original loadout"
+                    aria-label="Reset to original loadout"
+                    disabled={locked}
+                    onClick={() => choose("original")}
+                  >
+                    <ArrowCounterClockwise size={17} />
+                  </button>
+                  <button type="button" className="lab-icon-button" aria-label="Close style editor" title="Close style editor" onClick={() => setStylesOpen(false)}>
+                    <CaretRight size={17} />
+                  </button>
+                </div>
               </div>
               <label className="editor-field">
                 Starting loadout
@@ -949,7 +913,7 @@ export default function PrototypeWorkbench({
                   </div>
                 </fieldset>
               </details>
-              <details className="editor-section" open>
+              <details className="editor-section">
                 {sectionSummary("Components & layout", ["button", "layout"])}
                 <fieldset disabled={locked} aria-label="Components & layout">
                   <label className="editor-field">
@@ -984,7 +948,7 @@ export default function PrototypeWorkbench({
                   </label>
                 </fieldset>
               </details>
-              <details className="editor-section" open>
+              <details className="editor-section">
                 {sectionSummary("Game feel", [
                   "currentStrength",
                   "ropeDamping",
