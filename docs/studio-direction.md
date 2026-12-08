@@ -1,5 +1,7 @@
 # Studio design direction
 
+See the [Aqua Splash route transition proposal](aqua-route-transition.md) for the planned Work ↔ Sandbox motion study.
+
 The homepage uses a white background, charcoal text, the original mascot mark and Chubbo display face, rounded cards and pill controls, lime primary actions, and violet experiment accents. Project images always retain their original colors. Inspired by Graphical UI's spacious typography and coherent component states; no paid theme assets are installed.
 
 ## Local development
