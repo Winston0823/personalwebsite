@@ -124,7 +124,7 @@ export function makeLiquidCurtain(canvas: HTMLCanvasElement) {
   gl.useProgram(program);
   const studio = document.querySelector(".studio") ?? canvas;
   const accent = getComputedStyle(studio).getPropertyValue("--studio-accent-bright").trim();
-  const tint = /^#[\da-f]{6}$/i.test(accent) ? parseInt(accent.slice(1), 16) : 0x00bfc3;
+  const tint = /^#[\da-f]{6}$/i.test(accent) ? parseInt(accent.slice(1), 16) : 0x85d3e0;
   gl.uniform3f(gl.getUniformLocation(program, "tint"), (tint >> 16) / 255, ((tint >> 8) & 255) / 255, (tint & 255) / 255);
   const buffer = gl.createBuffer();
   gl.bindBuffer(gl.ARRAY_BUFFER, buffer);

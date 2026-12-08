@@ -48,7 +48,7 @@ export function mountGallerySurface(art: HTMLElement, canvas: HTMLCanvasElement)
   const camera = new OrthographicCamera(0, 1, 1, 0, .1, 2000);
   camera.position.z = 1000;
   let disposed = false;
-  let height = 0, panelWidth = 0, panelHeight = 0;
+  let height = 0, panelWidth = 0, panelHeight = 0, panelStep = 0, panelDrift = 0;
   let clipTop = 0, clipBottom = 0;
   let originX = 0, originY = 0, position = 0, flex = 0;
   let idleTime = 0, tipPosition = NaN, trailingPosition = NaN;
@@ -172,10 +172,10 @@ export function mountGallerySurface(art: HTMLElement, canvas: HTMLCanvasElement)
       if (target < .001 && surface.flow < .001) surface.flow = 0;
       moving ||= droplets || surface.flow > .001;
 
-      mesh.position.set(originX + offset * window.innerWidth * .18,
-        height - originY - offset * (panelHeight + height * .06), 0);
+      mesh.position.set(originX + offset * panelDrift,
+        height - originY - offset * panelStep, 0);
       mesh.scale.set(panelWidth, panelHeight, 1);
-      material.uniforms.stride.value.set(-window.innerWidth * .18 / panelWidth, 1 + height * .06 / panelHeight);
+      material.uniforms.stride.value.set(-panelDrift / panelWidth, panelStep / panelHeight);
       material.uniforms.front.value = front;
       material.uniforms.tail.value = tail;
       material.uniforms.flow.value = surface.flow;
@@ -200,6 +200,15 @@ export function mountGallerySurface(art: HTMLElement, canvas: HTMLCanvasElement)
     originY = panel.offsetTop;
     sand.size.set(Math.max(1, art.clientWidth), Math.max(1, height));
     const style = getComputedStyle(art);
+    panelDrift = window.innerWidth * parseFloat(style.getPropertyValue("--panel-drift")) / 100;
+    const nextPanelEdge = parseFloat(style.getPropertyValue("--next-panel-edge")) / 100;
+    panelStep = Math.max(panelHeight + height * .06, nextPanelEdge * height - originY + panelHeight / 2);
+    sand.clearArea.set(
+      parseFloat(style.getPropertyValue("--sand-clear-x")) / 100,
+      parseFloat(style.getPropertyValue("--sand-clear-y")) / 100,
+      parseFloat(style.getPropertyValue("--sand-clear-width")) / 100,
+      parseFloat(style.getPropertyValue("--sand-clear-height")) / 100,
+    );
     clipTop = parseFloat(style.getPropertyValue("--clip-top")) || 0;
     clipBottom = Math.round(height * (parseFloat(style.getPropertyValue("--clip-bottom")) || 0) / 100);
     renderer.setSize(art.clientWidth, height, false);
@@ -255,8 +264,8 @@ export function mountGallerySurface(art: HTMLElement, canvas: HTMLCanvasElement)
     const offset = index - position;
     const surface = surfaces[index];
     if (!surface?.mesh.visible || Math.abs(offset) > .025 || Math.abs(flex) > .08) return false;
-    const cx = rect.left + originX + offset * window.innerWidth * .18;
-    const cy = rect.top + originY + offset * (panelHeight + height * .06);
+    const cx = rect.left + originX + offset * panelDrift;
+    const cy = rect.top + originY + offset * panelStep;
     const aspect = panelWidth / panelHeight;
     const x = (startX - cx) / panelWidth, y = (cy - startY) / panelHeight;
     const dx = (endX - startX) / panelWidth, dy = (startY - endY) / panelHeight;

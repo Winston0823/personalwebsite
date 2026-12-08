@@ -7,6 +7,8 @@ import { projects } from "@/lib/detail-content";
 import type { Project } from "@/lib/detail-types";
 import { projectPath, projectSlug } from "@/lib/project-paths";
 import { galleryCovers } from "./gallery-covers";
+import { makeGalleryWheel } from "./gallery-wheel";
+import GalleryPigeons from "./GalleryPigeons";
 import GalleryTitleInk, { GalleryTitleText } from "./GalleryTitleInk";
 
 const ordered = [...projects].sort((a, b) => (a.priority ?? 99) - (b.priority ?? 99));
@@ -71,89 +73,23 @@ export default function WorkGallery() {
   useEffect(() => {
     const section = track.current!;
     const view = stage.current!;
-    let lastWheel = -Infinity, lastDirection = 0, lastMode = -1, wheelUnit = 0;
-    let input: "unknown" | "wheel" | "trackpad" = "unknown";
-    let tookStep = false;
-    let accumulated = 0;
-
-    function pinned(rect: DOMRect) {
-      return rect.top <= 1 && rect.bottom >= view.offsetHeight - 2;
-    }
+    const readWheel = makeGalleryWheel();
     function wheel(event: WheelEvent) {
-      const mode = event.deltaMode;
       const magnitude = Math.abs(event.deltaY);
-      if (event.defaultPrevented || event.ctrlKey || !magnitude || Math.abs(event.deltaX) > magnitude) return;
+      if (!event.cancelable || event.defaultPrevented || event.ctrlKey ||
+          !magnitude || Math.abs(event.deltaX) >= magnitude || count < 2) return;
       const rect = section.getBoundingClientRect();
-      if (!pinned(rect)) return;
-      const direction = Math.sign(event.deltaY);
-      const gap = event.timeStamp - lastWheel;
-      const fresh = gap > 150 || direction !== lastDirection || mode !== lastMode;
-      if (fresh) {
-        // A mouse can reverse with a coalesced event. Keep its measured unit
-        // when the new event is an integral multiple, across either direction.
-        const multiple = wheelUnit ? Math.round(magnitude / wheelUnit) : 0;
-        const calibrated = input === "wheel" && lastMode === mode && gap < 1200 &&
-          multiple >= 1 && Math.abs(magnitude - multiple * wheelUnit) < .35;
-        // Chromium can combine the first few physical notches into one event.
-        // Its native wheel count corroborates the pixel unit in that case.
-        const nativeDelta = Math.abs((event as WheelEvent & { wheelDeltaY?: number }).wheelDeltaY ?? 0);
-        const nativeTicks = Math.round(nativeDelta / 120);
-        const firstUnit = nativeTicks > 1 && Math.abs(nativeDelta - nativeTicks * 120) < 1
-          ? magnitude / nativeTicks : magnitude;
-        const conventional = firstUnit === 100 || firstUnit === 120;
-        if (!calibrated) wheelUnit = conventional ? firstUnit : magnitude;
-        input = calibrated || mode !== 0 || conventional ? "wheel" : "unknown";
-        tookStep = false;
-        accumulated = 0;
-      }
-      lastWheel = event.timeStamp;
-      lastDirection = direction;
-      lastMode = mode;
-      const units = Math.max(1, Math.round(magnitude / wheelUnit));
-      const quantized = Math.abs(magnitude - units * wheelUnit) < .35;
-      if (!fresh && input !== "trackpad") {
-        // Repeated coarse pulses establish a mouse's unit even with custom
-        // wheel settings. Later events may contain several of those ticks.
-        if (quantized && (input === "wheel" || (wheelUnit >= 12 && units === 1))) input = "wheel";
-        else if (mode === 0) input = "trackpad";
-      }
-      if (input !== "wheel") {
-        if (tookStep) { event.preventDefault(); return; }
-        accumulated += magnitude;
-        if (accumulated < 8) {
-          const room = direction > 0 ? rect.bottom > view.offsetHeight + 2 : rect.top < -1;
-          if (room) event.preventDefault();
-          return;
-        }
-      }
-      if (moveBy(direction * (input === "wheel" ? units : 1))) {
-        tookStep = true;
-        event.preventDefault();
-      }
-    }
-    let startX = 0, startY = 0, swiped = false;
-    function touchStart(e: TouchEvent) {
-      startX = e.touches[0].clientX; startY = e.touches[0].clientY; swiped = false;
-    }
-    function touchMove(e: TouchEvent) {
-      if (e.touches.length !== 1) return;
-      if (swiped) { if (e.cancelable) e.preventDefault(); return; }
-      const dy = startY - e.touches[0].clientY;
-      if (Math.abs(dy) < 4 || Math.abs(dy) < Math.abs(startX - e.touches[0].clientX)) return;
-      if (e.cancelable && pinned(section.getBoundingClientRect()) && moveBy(Math.sign(dy))) {
-        swiped = true;
-        e.preventDefault();
-      }
+      const viewHeight = view.offsetHeight;
+      if (rect.top > 1 || rect.bottom < viewHeight - 2) return;
+      const stride = (section.offsetHeight - viewHeight) / (count - 1);
+      const current = Math.round(-rect.top / stride);
+      const canStep = event.deltaY > 0 ? current < count - 1 : current > 0;
+      const steps = readWheel(event, canStep);
+      if (steps === 0 || (steps !== null && moveBy(steps))) event.preventDefault();
     }
     window.addEventListener("wheel", wheel, { passive: false });
-    view.addEventListener("touchstart", touchStart, { passive: true });
-    view.addEventListener("touchmove", touchMove, { passive: false });
-    return () => {
-      window.removeEventListener("wheel", wheel);
-      view.removeEventListener("touchstart", touchStart);
-      view.removeEventListener("touchmove", touchMove);
-    };
-  }, [moveBy, filter]);
+    return () => window.removeEventListener("wheel", wheel);
+  }, [count, filter, moveBy]);
   useLayoutEffect(() => {
     const section = track.current!;
     const view = stage.current!;
@@ -222,11 +158,15 @@ export default function WorkGallery() {
         return;
       }
       const travel = section.offsetHeight - view.offsetHeight;
-      const fraction = travel > 0 ? -section.getBoundingClientRect().top / travel : 0;
+      const scrolled = -section.getBoundingClientRect().top;
+      const fraction = travel > 0 ? scrolled / travel : 0;
+      const footerFade = Math.min(1, Math.max(0, (scrolled - travel) / 24));
+      section.style.setProperty("--footer-fade", String(footerFade));
       const raw = Math.min(1, Math.max(0, fraction)) * (count - 1);
-      const t = raw % 1;
-      // Quicker through the gap, slower around the featured artwork.
-      target = Math.floor(raw) + t * t * (3 - 2 * t);
+      const stop = Math.round(raw);
+      // The document can round fractional scroll pixels after scrollTo.
+      const fromStop = Math.abs(raw - stop) * travel / Math.max(1, count - 1);
+      target = fromStop <= 1 ? stop : raw;
       if (!Number.isFinite(position)) position = target;
       if (!frame) frame = requestAnimationFrame(draw);
     }
@@ -330,10 +270,8 @@ export default function WorkGallery() {
 
   return (
     <section id="work" ref={track} className="gallery-track" style={{ "--count": count } as CSSProperties} aria-label="Selected work">
-      <div className="gallery-stops" aria-hidden="true">
-        {list.map(p => <i key={p.id} />)}
-      </div>
       <div className="gallery-stage" ref={stage}>
+        <GalleryPigeons />
         <canvas className="gallery-surface" ref={canvas} aria-hidden="true" />
         <div className="gallery-art">
           {list.map((p, i) => {
@@ -360,12 +298,12 @@ export default function WorkGallery() {
           </Link></h1>
         </div>
         <div className="gallery-controls">
-          <button onClick={() => moveBy(-1)} disabled={!active} aria-label="Previous project"><ArrowUp size={18}/></button>
-          <span>{String(active + 1).padStart(2, "0")} / {String(count).padStart(2, "0")}</span>
-          <button onClick={() => moveBy(1)} disabled={active === count - 1} aria-label="Next project"><ArrowDown size={18}/></button>
-          <select aria-label="Filter projects" value={filter} onChange={e => resetFilter(e.target.value)}>
-            <option value="all">All work</option><option value="digital">Digital experiences</option><option value="games">Games &amp; worlds</option>
-          </select>
+            <button onClick={() => moveBy(-1)} disabled={!active} aria-label="Previous project"><ArrowUp size={18}/></button>
+            <span>{String(active + 1).padStart(2, "0")} / {String(count).padStart(2, "0")}</span>
+            <button onClick={() => moveBy(1)} disabled={active === count - 1} aria-label="Next project"><ArrowDown size={18}/></button>
+            <select aria-label="Filter projects" value={filter} onChange={e => resetFilter(e.target.value)}>
+              <option value="all">All work</option><option value="digital">Digital experiences</option><option value="games">Games &amp; worlds</option>
+            </select>
         </div>
       </div>
     </section>

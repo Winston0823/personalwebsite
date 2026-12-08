@@ -1,3 +1,5 @@
+:root { --aqua-splash: #85d3e0; }
+
 /* White studio with the original rounded character and full-color projects. */
 .studio {
   --studio-bg: #ffffff;
@@ -5,7 +7,7 @@
   --studio-line: #e5e5e1;
   --studio-ink: #252525;
   --studio-muted: #686865;
-  --studio-accent-bright: #00bfc3;
+  --studio-accent-bright: var(--aqua-splash);
   --studio-accent: color-mix(in srgb, var(--studio-accent-bright) 50%, var(--studio-ink));
   --lime: #d4ff5a;
   --violet: #b9a1ff;

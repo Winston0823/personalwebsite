@@ -1,6 +1,6 @@
 import {
   Color, DataTexture, LinearFilter, Mesh, NearestFilter, PlaneGeometry, RedFormat, RepeatWrapping, RGBAFormat,
-  Scene, ShaderMaterial, Vector2,
+  Scene, ShaderMaterial, Vector2, Vector4,
 } from "three";
 
 // Each cell carries the local grain velocity and the distance it has travelled
@@ -116,17 +116,18 @@ export function makeGallerySand(accentColor: string) {
   paper.needsUpdate = true;
 
   const size = new Vector2(1, 1);
+  const clearArea = new Vector4();
   let current: ReturnType<typeof makeSandCurrent> | undefined;
   const material = new ShaderMaterial({
     transparent: true, depthTest: false, depthWrite: false,
     uniforms: {
-      paper: { value: paper }, size: { value: size }, clock: { value: 0 },
+      paper: { value: paper }, size: { value: size }, clock: { value: 0 }, clearArea: { value: clearArea },
       // The transparent pigment is composited directly over white in display space.
       accent: { value: new Color(accentColor).convertLinearToSRGB() },
       moving: { value: false }, current: { value: null as DataTexture | null }, grid: { value: new Vector2(1, 1) },
     },
     vertexShader: `
-      varying vec2 p, grainsAt;
+      varying vec2 p, grainsAt, bankOffsets;
       varying float density, edge, agitation;
       uniform vec2 size, grid;
       uniform sampler2D current;
@@ -154,6 +155,7 @@ export function makeGallerySand(accentColor: string) {
         float lower = q.y - (.205 + .088*cos(4.9*q.x+.32) - .064*sin(6.1*q.x-.25)
                               + .026*sin(7.8*q.x+.72) + tide);
         float upper = (1.-q.y) - (.04+.095*sin(4.7*q.x-3.9) + .10*q.x - .7*tide);
+        bankOffsets = vec2(lower, -upper);
         float shoal = smoothstep(.04,.91,q.x);
         // Windward grains catch in the lip. A narrow clearing immediately
         // behind it gives the bank depth even in the almost-white palette.
@@ -168,14 +170,32 @@ export function makeGallerySand(accentColor: string) {
       }
     `,
     fragmentShader: `
-      varying vec2 p, grainsAt;
+      varying vec2 p, grainsAt, bankOffsets;
       varying float density, edge, agitation;
       uniform vec2 size;
       uniform bool moving;
+      uniform float clock;
       uniform sampler2D paper;
       uniform vec3 accent;
+      uniform vec4 clearArea;
       void main() {
-        vec2 pixel = grainsAt*size;
+        // A grain holds its offset from the local shoreline as it travels.
+        // This carries it around the same bends that define the visible lip.
+        bool upperBank = abs(bankOffsets.y) < abs(bankOffsets.x);
+        float lane = upperBank ? bankOffsets.y : bankOffsets.x;
+        float direction = upperBank ? -1. : 1.;
+        float x = grainsAt.x;
+        float distanceAlong = size.x*(x + .022*sin(6.*x + direction));
+        float speed = clamp(size.y*.024,12.,24.);
+        float travel = speed*(clock + .48*sin(.57*clock + direction));
+        float along = distanceAlong - direction*travel;
+        float across = lane*size.y;
+        // Broad pulses pass through the finer grains; a small transverse
+        // swell gives the edges some lift without pulling them off course.
+        float swell = sin(along*.015 + across*.019 + direction);
+        vec2 pixel = vec2(along + 3.*sin(across*.035 + swell),
+                          across + 2.4*swell);
+        float crest = sin(along*.024 + 1.8*swell + across*.038);
         float coarse = texture2D(paper, (floor(pixel*.39)+.5)/256.).r;
         float grain = texture2D(paper, (floor(pixel*1.32)+.5)/256.).r;
         float bed = density, lip = edge;
@@ -190,8 +210,14 @@ export function makeGallerySand(accentColor: string) {
           bed = max(0., density*(1.+.9*squeeze) + .075*agitation + .21*ridge);
           lip = max(0., edge*(1.+.45*squeeze) + .11*ridge);
         }
+        // Traveling concentrations of grains make the direction legible
+        // even where the individual particles are smaller than one pixel.
+        float ribbon = smoothstep(.24,.95,crest);
+        lip *= .76 + .52*ribbon;
+        bed *= .9 + .23*ribbon;
         float speck = smoothstep(1.-max(.002,.56*bed),1.,grain)*smoothstep(.001,.04,bed);
-        float dust = .006*grain*grain + bed*(.075+.065*coarse*coarse);
+        float paperGrain = texture2D(paper,(floor(grainsAt*size)+.5)/256.).r;
+        float dust = .006*paperGrain*paperGrain + bed*(.075+.065*coarse*coarse);
         float ink = min(.48, dust + (.19+.27*coarse)*speck);
         // A second grain size catches the light on the crests. Independent
         // samples leave gaps of white and graphite between the turquoise flecks.
@@ -202,7 +228,9 @@ export function makeGallerySand(accentColor: string) {
         float graphite = ink*(1.-turquoise);
         float alpha = graphite+turquoise;
         vec3 pigment = (vec3(.19,.238,.229)*graphite + accent*turquoise)/max(alpha,.00001);
-        gl_FragColor = vec4(pigment,alpha);
+        // Fade in screen space so the clearing stays in place as the grains flow.
+        float clearing = length((vec2(p.x,1.-p.y)-clearArea.xy)/clearArea.zw);
+        gl_FragColor = vec4(pigment,alpha*smoothstep(.54,1.,clearing));
       }
     `,
   });
@@ -232,7 +260,7 @@ export function makeGallerySand(accentColor: string) {
   function resetPointer() {
     current?.resetPointer();
   }
-  return { scene, size, stroke, get active() { return !!current?.active; }, advance, resetPointer, dispose() {
+  return { scene, size, clearArea, stroke, get active() { return !!current?.active; }, advance, resetPointer, dispose() {
     current?.texture.dispose();
     plane.dispose();
     material.dispose();

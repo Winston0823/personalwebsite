@@ -271,11 +271,11 @@ export default function LiquidRouteTransition({ children }: { children: ReactNod
               gradientUnits="objectBoundingBox"
             >
               <stop stopColor="#033239" />
-              <stop offset=".17" stopColor="#009b9f" />
-              <stop offset=".28" stopColor="#9edcda" />
+              <stop offset=".17" stopColor="#548e99" />
+              <stop offset=".28" stopColor="#b4e3ea" />
               <stop offset=".32" stopColor="#24636a" />
               <stop offset=".49" stopColor="#006e76" />
-              <stop offset=".65" stopColor="#00bfc3" />
+              <stop offset=".65" stopColor="var(--aqua-splash, #85d3e0)" />
               <stop offset=".77" stopColor="#d8f5ee" />
               <stop offset=".81" stopColor="#518b8b" />
               <stop offset="1" stopColor="#06424b" />

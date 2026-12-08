@@ -12,7 +12,7 @@ body:has(.lab-page) {
   overflow: hidden;
   background: #fff;
   --lab-panel: #181e1d;
-  --lab-accent: #78e4d5;
+  --lab-accent: var(--aqua-splash);
 }
 .studio.lab-page main.lab-main {
   max-width: none;
@@ -180,7 +180,7 @@ body:has(.lab-page) {
     color 0.15s;
 }
 .drawer-tab:hover {
-  color: #92f1e3 !important;
+  color: var(--lab-accent) !important;
   background: #31413d;
 }
 .drawer-tab span,
@@ -318,7 +318,7 @@ body:has(.lab-page) {
 }
 .studio.lab-page .device-tabs button[aria-pressed="true"] {
   background: #364943;
-  color: #bcfff1;
+  color: color-mix(in srgb, var(--lab-accent) 54%, white);
   box-shadow: inset 0 0 0 1px #52665f;
 }
 .lab-icon-button:disabled {
@@ -610,7 +610,7 @@ body:has(.lab-page) {
   place-items: center;
   transition: background-color 220ms ease, opacity 160ms ease;
   margin-top: 12px;
-  background: #b4ebdc;
+  background: color-mix(in srgb, var(--lab-accent) 70%, white);
   color: #132620;
 }
 .studio .lab-save:hover {
@@ -1296,9 +1296,9 @@ body:has(.lab-page) {
 .studio .studio-move-button:hover,
 .studio .studio-reset-view:hover { background: #34453e; border-color: #698177; }
 .studio .studio-move-button[aria-pressed="true"] {
-  background: #b4ebdc;
+  background: color-mix(in srgb, var(--lab-accent) 70%, white);
   color: #153429;
-  border-color: #b4ebdc;
+  border-color: color-mix(in srgb, var(--lab-accent) 70%, white);
 }
 .studio .studio-move-button:disabled { opacity: .48; }
 .studio .studio-reset-view { background: transparent; width: 34px; padding: 0; }
